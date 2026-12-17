@@ -1,0 +1,74 @@
+use soroban_sdk::{contracttype, Address, Env, IntoVal, String, Symbol, TryFromVal, Val};
+
+use crate::types::{Announcement, Error, Program};
+
+/// 30 days, at about one ledger every 5 seconds.
+const KEEP_LEDGERS: u32 = 30 * 17_280;
+const RENEW_BELOW: u32 = KEEP_LEDGERS - 17_280;
+
+#[contracttype]
+#[derive(Clone)]
+pub enum Key {
+    NextProgram,
+    Program(u32),
+    Center(u32, Address),
+    Agent(u32, Address),
+    Announcement(u32, Address, Symbol),
+}
+
+/// Writes an entry and keeps it, and the contract itself, for 30 more days.
+pub fn put<V: IntoVal<Env, Val>>(env: &Env, key: &Key, value: &V) {
+    let store = env.storage().persistent();
+    store.set(key, value);
+    store.extend_ttl(key, RENEW_BELOW, KEEP_LEDGERS);
+    env.storage()
+        .instance()
+        .extend_ttl(RENEW_BELOW, KEEP_LEDGERS);
+}
+
+pub fn get<V: TryFromVal<Env, Val>>(env: &Env, key: &Key) -> Option<V> {
+    env.storage().persistent().get(key)
+}
+
+fn renew(env: &Env, key: &Key) {
+    env.storage()
+        .persistent()
+        .extend_ttl(key, RENEW_BELOW, KEEP_LEDGERS);
+}
+
+pub fn next_program(env: &Env) -> u32 {
+    let id = get(env, &Key::NextProgram).unwrap_or(0u32) + 1;
+    put(env, &Key::NextProgram, &id);
+    id
+}
+
+pub fn program(env: &Env, id: u32) -> Result<Program, Error> {
+    get(env, &Key::Program(id)).ok_or(Error::NotFound)
+}
+
+/// Checks that the clinic belongs to the program and signed this call.
+pub fn require_center(env: &Env, program: u32, center: &Address) -> Result<(), Error> {
+    require_member(env, program, Key::Center(program, center.clone()), center)
+}
+
+fn require_member(env: &Env, program: u32, key: Key, who: &Address) -> Result<(), Error> {
+    if get::<String>(env, &key).is_none() {
+        return Err(Error::NotApproved);
+    }
+    who.require_auth();
+    renew(env, &key);
+    renew(env, &Key::Program(program));
+    Ok(())
+}
+
+pub fn announcement(
+    env: &Env,
+    program: u32,
+    center: &Address,
+    vaccine: &Symbol,
+) -> Option<Announcement> {
+    get(
+        env,
+        &Key::Announcement(program, center.clone(), vaccine.clone()),
+    )
+}
