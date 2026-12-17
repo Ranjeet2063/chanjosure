@@ -3,7 +3,8 @@ use super::*;
 use soroban_sdk::{
     symbol_short,
     testutils::{Address as _, Ledger},
-    Address, Env, String, Symbol,
+    token::{StellarAssetClient, TokenClient},
+    Address, BytesN, Env, String, Symbol,
 };
 
 const MEASLES: Symbol = symbol_short!("measles");
@@ -51,6 +52,27 @@ impl Setup {
     }
     fn stock(&self) -> Stock {
         self.client.stock(&self.program, &self.center, &MEASLES)
+    }
+    fn fund(&self, amount: i128) {
+        let donor = Address::generate(&self.env);
+        StellarAssetClient::new(&self.env, &self.token).mint(&donor, &amount);
+        self.client.fund(&self.program, &donor, &amount);
+    }
+    fn hash(&self, n: u8) -> BytesN<32> {
+        BytesN::from_array(&self.env, &[n; 32])
+    }
+    fn take(&self, n: u8) -> Result<(), Error> {
+        match self
+            .client
+            .try_take_code(&self.program, &self.center, &MEASLES, &self.hash(n))
+        {
+            Ok(_) => Ok(()),
+            Err(e) => Err(e.unwrap()),
+        }
+    }
+    fn funds(&self) -> (i128, i128) {
+        let f = self.client.funds(&self.program);
+        (f.balance, f.reserved)
     }
     fn advance(&self, seconds: u64) {
         let now = self.env.ledger().timestamp();
@@ -142,4 +164,119 @@ fn confirm_requires_center_auth() {
     let s = setup();
     s.announce(true);
     assert_eq!(s.env.auths()[0].0, s.center);
+}
+
+#[test]
+fn fund_moves_tokens() {
+    let s = setup();
+    let donor = Address::generate(&s.env);
+    StellarAssetClient::new(&s.env, &s.token).mint(&donor, &150);
+    s.client.fund(&s.program, &donor, &100);
+    let token = TokenClient::new(&s.env, &s.token);
+    assert_eq!(token.balance(&donor), 50);
+    assert_eq!(token.balance(&s.client.address), 100);
+    assert_eq!(s.funds(), (100, 0));
+}
+
+#[test]
+fn fund_rejects_zero() {
+    let s = setup();
+    assert_eq!(
+        s.client.try_fund(&s.program, &s.admin, &0),
+        Err(Ok(Error::InvalidAmount))
+    );
+}
+
+#[test]
+fn take_code_reserves_amount() {
+    let s = setup();
+    s.fund(100);
+    s.announce(true);
+    assert_eq!(s.take(1), Ok(()));
+    assert_eq!(s.funds(), (100, 10));
+    let code = s.client.code(&s.program, &s.hash(1));
+    assert_eq!(code.state, CodeState::Reserved);
+    assert_eq!(code.center, s.center);
+    assert_eq!(code.deadline, START + 86_400);
+}
+
+#[test]
+fn caregiver_signs_nothing() {
+    let s = setup();
+    s.fund(100);
+    s.announce(true);
+    assert_eq!(s.take(1), Ok(()));
+    assert!(s.env.auths().is_empty());
+}
+
+#[test]
+fn no_code_when_absent() {
+    let s = setup();
+    s.fund(100);
+    s.announce(false);
+    assert_eq!(s.take(1), Err(Error::NotAvailable));
+}
+
+#[test]
+fn no_code_when_unconfirmed() {
+    let s = setup();
+    s.fund(100);
+    assert_eq!(s.take(1), Err(Error::NotAvailable));
+}
+
+#[test]
+fn third_code_same_day_hits_cap() {
+    let s = setup();
+    s.fund(100);
+    s.announce(true);
+    assert_eq!(s.take(1), Ok(()));
+    assert_eq!(s.take(2), Ok(()));
+    assert_eq!(s.take(3), Err(Error::CapReached));
+}
+
+#[test]
+fn cap_resets_next_utc_day() {
+    let s = setup();
+    s.fund(100);
+    s.announce(true);
+    assert_eq!((s.take(1), s.take(2)), (Ok(()), Ok(())));
+    s.advance(86_400);
+    s.announce(true);
+    assert_eq!(s.take(3), Ok(()));
+}
+
+#[test]
+fn no_code_beyond_free_funds() {
+    let s = setup();
+    s.fund(15);
+    s.announce(true);
+    assert_eq!(s.take(1), Ok(()));
+    assert_eq!(s.take(2), Err(Error::InsufficientFunds));
+}
+
+#[test]
+fn same_hash_twice_rejected() {
+    let s = setup();
+    s.fund(100);
+    s.announce(true);
+    assert_eq!(s.take(1), Ok(()));
+    let first = s.client.code(&s.program, &s.hash(1));
+    s.advance(60);
+    assert_eq!(s.take(1), Err(Error::CodeTaken));
+    assert_eq!(s.client.code(&s.program, &s.hash(1)), first);
+    assert_eq!(s.funds(), (100, 10));
+}
+
+#[test]
+fn programs_do_not_share_funds() {
+    let s = setup();
+    s.fund(100);
+    let other = s.client.create_program(&s.admin, &s.token, &10, &2);
+    s.client
+        .add_center(&other, &s.center, &String::from_str(&s.env, "Demo clinic"));
+    s.client.confirm(&other, &s.center, &MEASLES, &true);
+    let result = s
+        .client
+        .try_take_code(&other, &s.center, &MEASLES, &s.hash(1));
+    assert_eq!(result, Err(Ok(Error::InsufficientFunds)));
 }

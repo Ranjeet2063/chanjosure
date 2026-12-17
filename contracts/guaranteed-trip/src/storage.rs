@@ -1,6 +1,6 @@
-use soroban_sdk::{contracttype, Address, Env, IntoVal, String, Symbol, TryFromVal, Val};
+use soroban_sdk::{contracttype, Address, BytesN, Env, IntoVal, String, Symbol, TryFromVal, Val};
 
-use crate::types::{Announcement, Error, Program};
+use crate::types::{Announcement, Code, Error, Funds, Program};
 
 /// 30 days, at about one ledger every 5 seconds.
 const KEEP_LEDGERS: u32 = 30 * 17_280;
@@ -14,6 +14,10 @@ pub enum Key {
     Center(u32, Address),
     Agent(u32, Address),
     Announcement(u32, Address, Symbol),
+    Funds(u32),
+    Code(u32, BytesN<32>),
+    /// Codes given by a clinic on one UTC day.
+    DayCount(u32, Address, u64),
 }
 
 /// Writes an entry and keeps it, and the contract itself, for 30 more days.
@@ -71,4 +75,12 @@ pub fn announcement(
         env,
         &Key::Announcement(program, center.clone(), vaccine.clone()),
     )
+}
+
+pub fn funds(env: &Env, program: u32) -> Funds {
+    get(env, &Key::Funds(program)).unwrap_or_default()
+}
+
+pub fn code(env: &Env, program: u32, hash: &BytesN<32>) -> Result<Code, Error> {
+    get(env, &Key::Code(program, hash.clone())).ok_or(Error::NotFound)
 }

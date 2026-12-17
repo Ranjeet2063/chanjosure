@@ -1,4 +1,4 @@
-use soroban_sdk::{contracterror, contracttype, Address};
+use soroban_sdk::{contracterror, contracttype, Address, Symbol};
 
 #[contracterror]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, PartialOrd, Ord)]
@@ -43,4 +43,35 @@ pub struct Program {
 pub struct Announcement {
     pub available: bool,
     pub at: u64,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Funds {
+    pub balance: i128,
+    /// Part of the balance already promised to codes in progress.
+    pub reserved: i128,
+}
+
+#[contracttype]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CodeState {
+    /// Taken before the trip.
+    Reserved,
+    /// The child was vaccinated: nothing to pay.
+    Vaccinated,
+    /// The trip was wasted: a pay point can refund it.
+    Claimable,
+    Paid,
+    Expired,
+}
+
+/// A guarantee code. It is linked to a clinic and a vaccine, never to a person.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Code {
+    pub center: Address,
+    pub vaccine: Symbol,
+    pub state: CodeState,
+    pub deadline: u64,
 }
