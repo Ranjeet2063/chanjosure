@@ -51,7 +51,10 @@ export async function submit<T>(tx: Tx<T>): Promise<Done<T>> {
   return { value: sent.result.unwrap(), txHash }
 }
 
-type Call = (args: Record<string, unknown>) => Promise<Tx<never>>
+/** An unsent transaction dies after this, so it cannot land long after an error. */
+const TIMEOUT = { timeoutInSeconds: 45 }
+
+type Call = (args: Record<string, unknown>, options?: typeof TIMEOUT) => Promise<Tx<never>>
 type Contract = Record<string, Call>
 
 let reader: Promise<Contract> | undefined
@@ -99,7 +102,7 @@ export async function trip(signer: Keypair) {
     ...basicNodeSigner(signer, PASSPHRASE),
   })
   const send = async <T = void>(method: string, args: Record<string, unknown>) =>
-    submit((await contract[method](args)) as Tx<T>)
+    submit((await contract[method](args, TIMEOUT)) as Tx<T>)
 
   return {
     createProgram: (amount: number, dailyCap: number) =>

@@ -24,6 +24,10 @@ export function errorMessage(e: unknown): string {
   const known = CONTRACT_ERRORS[contractErrorCode(e) ?? 0]
   if (known) return known
   if (text(e) === 'Invalid code') return 'This code is not valid. Check the 10 characters.'
+  if (text(e) === 'Not recorded') return 'The connection dropped and nothing was recorded. You can safely try again.'
+  if (text(e) === 'Unknown outcome') {
+    return 'The connection dropped and we cannot read the network yet. Wait for your connection, then refresh this page.'
+  }
   if (/fetch|network|timeout|timed out/i.test(text(e))) {
     return 'The test network did not answer. Check your connection and try again.'
   }

@@ -23,3 +23,9 @@ export async function hashCode(code: string): Promise<Uint8Array> {
   const bytes = new TextEncoder().encode(normalizeCode(code))
   return new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
 }
+
+/** The way a code is shown everywhere: "7K3QX-9MZ4T". */
+export function formatCode(input: string): string {
+  const code = normalizeCode(input)
+  return `${code.slice(0, 5)}-${code.slice(5)}`
+}
