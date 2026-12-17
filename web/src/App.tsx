@@ -21,7 +21,7 @@ export default function App() {
             <p role="status" className="mt-3 text-xl">
               {demo.busy}…
             </p>
-            <p className="mt-1 max-w-prose text-slate">This takes about 40 seconds: these are real transactions on the Stellar test network.</p>
+            <p className="mt-1 max-w-prose text-slate">This takes about 30 seconds: these are real transactions on the Stellar test network.</p>
             <div className="mt-6 max-w-sm">
               <Proofs proofs={demo.proofs} />
             </div>
