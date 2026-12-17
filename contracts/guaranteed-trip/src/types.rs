@@ -75,3 +75,11 @@ pub struct Code {
     pub state: CodeState,
     pub deadline: u64,
 }
+
+/// How many of a clinic's announcements held when a caregiver came.
+#[contracttype]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Record {
+    pub kept: u32,
+    pub broken: u32,
+}

@@ -2,9 +2,9 @@ extern crate std;
 use super::*;
 use soroban_sdk::{
     symbol_short,
-    testutils::{Address as _, Ledger},
+    testutils::{Address as _, Events as _, Ledger},
     token::{StellarAssetClient, TokenClient},
-    Address, BytesN, Env, String, Symbol,
+    Address, Bytes, BytesN, Env, String, Symbol,
 };
 
 const MEASLES: Symbol = symbol_short!("measles");
@@ -279,4 +279,230 @@ fn programs_do_not_share_funds() {
         .client
         .try_take_code(&other, &s.center, &MEASLES, &s.hash(1));
     assert_eq!(result, Err(Ok(Error::InsufficientFunds)));
+}
+
+const DAY_S: u64 = 86_400;
+
+/// A funded program where code "7K3QX9MZ4T" was taken this morning.
+struct Trip {
+    s: Setup,
+    code: Bytes,
+    hash: BytesN<32>,
+}
+
+fn trip() -> Trip {
+    let s = setup();
+    s.fund(100);
+    s.announce(true);
+    let code = Bytes::from_slice(&s.env, b"7K3QX9MZ4T");
+    let hash = s.env.crypto().sha256(&code).to_bytes();
+    s.client.take_code(&s.program, &s.center, &MEASLES, &hash);
+    Trip { s, code, hash }
+}
+
+impl Trip {
+    fn vaccinated(&self) {
+        self.s
+            .client
+            .mark_vaccinated(&self.s.program, &self.s.center, &self.hash);
+    }
+    fn wasted(&self) {
+        self.s
+            .client
+            .mark_wasted_trip(&self.s.program, &self.s.center, &self.hash);
+    }
+    fn redeem(&self) -> Result<i128, Error> {
+        match self
+            .s
+            .client
+            .try_redeem(&self.s.program, &self.s.agent, &self.code)
+        {
+            Ok(v) => Ok(v.unwrap()),
+            Err(e) => Err(e.unwrap()),
+        }
+    }
+    fn expire(&self) -> Result<(), Error> {
+        match self.s.client.try_expire(&self.s.program, &self.hash) {
+            Ok(_) => Ok(()),
+            Err(e) => Err(e.unwrap()),
+        }
+    }
+    fn state(&self) -> CodeState {
+        self.s.client.code(&self.s.program, &self.hash).state
+    }
+    fn record(&self) -> (u32, u32) {
+        let r = self.s.client.record(&self.s.program, &self.s.center);
+        (r.kept, r.broken)
+    }
+}
+
+#[test]
+fn vaccinated_releases_reserve() {
+    let t = trip();
+    t.vaccinated();
+    assert_eq!(t.s.funds(), (100, 0));
+    assert_eq!(t.record(), (1, 0));
+    assert_eq!(t.state(), CodeState::Vaccinated);
+    assert_eq!(t.redeem(), Err(Error::WrongState));
+}
+
+#[test]
+fn wasted_trip_sets_stock_absent() {
+    let t = trip();
+    t.wasted();
+    assert_eq!(t.s.stock(), Stock::Absent);
+    assert_eq!(t.record(), (0, 1));
+    assert_eq!(t.s.funds(), (100, 10));
+}
+
+#[test]
+fn code_taken_before_absent_still_pays() {
+    let t = trip();
+    t.s.announce(false);
+    t.wasted();
+    assert_eq!(t.redeem(), Ok(10));
+}
+
+#[test]
+fn redeem_pays_agent_once() {
+    let t = trip();
+    t.wasted();
+    assert_eq!(t.redeem(), Ok(10));
+    assert_eq!(t.redeem(), Err(Error::WrongState));
+    assert_eq!(
+        TokenClient::new(&t.s.env, &t.s.token).balance(&t.s.agent),
+        10
+    );
+    assert_eq!(t.s.funds(), (90, 0));
+    assert_eq!(t.state(), CodeState::Paid);
+}
+
+#[test]
+fn cannot_mark_twice() {
+    let t = trip();
+    t.vaccinated();
+    let again =
+        t.s.client
+            .try_mark_wasted_trip(&t.s.program, &t.s.center, &t.hash);
+    assert_eq!(again, Err(Ok(Error::WrongState)));
+    assert_eq!(t.record(), (1, 0));
+}
+
+#[test]
+fn cannot_redeem_reserved_code() {
+    assert_eq!(trip().redeem(), Err(Error::WrongState));
+}
+
+#[test]
+fn unknown_code_is_not_found() {
+    let t = trip();
+    let wrong = Bytes::from_slice(&t.s.env, b"0000000000");
+    let result = t.s.client.try_redeem(&t.s.program, &t.s.agent, &wrong);
+    assert_eq!(result, Err(Ok(Error::NotFound)));
+}
+
+#[test]
+fn unapproved_agent_rejected() {
+    let t = trip();
+    t.wasted();
+    let stranger = Address::generate(&t.s.env);
+    let result = t.s.client.try_redeem(&t.s.program, &stranger, &t.code);
+    assert_eq!(result, Err(Ok(Error::NotApproved)));
+}
+
+#[test]
+fn other_center_cannot_mark() {
+    let t = trip();
+    let other = Address::generate(&t.s.env);
+    let name = String::from_str(&t.s.env, "Other clinic");
+    t.s.client.add_center(&t.s.program, &other, &name);
+    let wasted =
+        t.s.client
+            .try_mark_wasted_trip(&t.s.program, &other, &t.hash);
+    let vaccinated =
+        t.s.client
+            .try_mark_vaccinated(&t.s.program, &other, &t.hash);
+    assert_eq!(wasted, Err(Ok(Error::NotApproved)));
+    assert_eq!(vaccinated, Err(Ok(Error::NotApproved)));
+}
+
+#[test]
+fn mark_after_24h_rejected() {
+    let t = trip();
+    t.s.advance(DAY_S);
+    let result =
+        t.s.client
+            .try_mark_wasted_trip(&t.s.program, &t.s.center, &t.hash);
+    assert_eq!(result, Err(Ok(Error::Expired)));
+}
+
+#[test]
+fn redeem_after_7_days_rejected() {
+    let t = trip();
+    t.wasted();
+    t.s.advance(7 * DAY_S);
+    assert_eq!(t.redeem(), Err(Error::Expired));
+}
+
+#[test]
+fn redeem_just_before_7_days_pays() {
+    let t = trip();
+    t.wasted();
+    t.s.advance(7 * DAY_S - 1);
+    assert_eq!(t.redeem(), Ok(10));
+}
+
+#[test]
+fn expire_before_deadline_rejected() {
+    let t = trip();
+    t.s.advance(DAY_S - 1);
+    assert_eq!(t.expire(), Err(Error::NotExpired));
+}
+
+#[test]
+fn expire_releases_reserve_once() {
+    let t = trip();
+    t.s.advance(DAY_S);
+    assert_eq!(t.expire(), Ok(()));
+    assert_eq!(t.s.funds(), (100, 0));
+    assert_eq!(t.state(), CodeState::Expired);
+    assert_eq!(t.expire(), Err(Error::WrongState));
+}
+
+#[test]
+fn unclaimed_refund_expires_after_7_days() {
+    let t = trip();
+    t.wasted();
+    t.s.advance(7 * DAY_S);
+    assert_eq!(t.expire(), Ok(()));
+    assert_eq!(t.s.funds(), (100, 0));
+}
+
+#[test]
+fn every_step_is_visible_on_chain() {
+    let t = trip();
+    let count = || {
+        t.s.env
+            .events()
+            .all()
+            .filter_by_contract(&t.s.client.address)
+            .events()
+            .len()
+    };
+    assert_eq!(count(), 1); // taken
+    t.wasted();
+    assert_eq!(count(), 2); // wasted, then stock
+    t.redeem().unwrap();
+    assert_eq!(count(), 1); // paid
+    t.s.announce(true);
+    assert_eq!(count(), 1); // stock
+}
+
+#[test]
+fn marking_and_paying_need_the_right_signature() {
+    let t = trip();
+    t.wasted();
+    assert_eq!(t.s.env.auths()[0].0, t.s.center);
+    t.redeem().unwrap();
+    assert_eq!(t.s.env.auths()[0].0, t.s.agent);
 }

@@ -1,4 +1,4 @@
-use soroban_sdk::{contracttype, Address, BytesN, Env, IntoVal, String, Symbol, TryFromVal, Val};
+use soroban_sdk::{contracttype, Address, BytesN, Env, IntoVal, Symbol, TryFromVal, Val};
 
 use crate::types::{Announcement, Code, Error, Funds, Program};
 
@@ -18,6 +18,7 @@ pub enum Key {
     Code(u32, BytesN<32>),
     /// Codes given by a clinic on one UTC day.
     DayCount(u32, Address, u64),
+    Record(u32, Address),
 }
 
 /// Writes an entry and keeps it, and the contract itself, for 30 more days.
@@ -55,8 +56,13 @@ pub fn require_center(env: &Env, program: u32, center: &Address) -> Result<(), E
     require_member(env, program, Key::Center(program, center.clone()), center)
 }
 
+/// Checks that the pay point belongs to the program and signed this call.
+pub fn require_agent(env: &Env, program: u32, agent: &Address) -> Result<(), Error> {
+    require_member(env, program, Key::Agent(program, agent.clone()), agent)
+}
+
 fn require_member(env: &Env, program: u32, key: Key, who: &Address) -> Result<(), Error> {
-    if get::<String>(env, &key).is_none() {
+    if !env.storage().persistent().has(&key) {
         return Err(Error::NotApproved);
     }
     who.require_auth();
