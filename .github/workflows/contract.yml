@@ -1,0 +1,28 @@
+name: contract
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt --target wasm32v1-none
+          rustup default stable
+      - uses: stellar/stellar-cli@v30.1.0
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+      - run: stellar contract build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: guaranteed_trip
+          path: target/wasm32v1-none/release/guaranteed_trip.wasm
+          if-no-files-found: error
