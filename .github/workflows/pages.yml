@@ -11,11 +11,8 @@ concurrency:
   group: pages
 
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     defaults:
       run:
         working-directory: web
@@ -31,5 +28,14 @@ jobs:
       - uses: actions/upload-pages-artifact@v5
         with:
           path: web/dist
+
+  # A separate job: right after the upload, GitHub may not list the artifact yet.
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - id: deployment
         uses: actions/deploy-pages@v5
