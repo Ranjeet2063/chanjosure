@@ -80,7 +80,7 @@ async function alone() {
   const tab = async (name: string, who: string) => {
     const link = page.getByRole('link', { name }).first()
     // Creating the trial members takes about 30 seconds.
-    await link.waitFor()
+    await Promise.race([link.waitFor(), page.getByRole('alert').waitFor().then(async () => assert.fail(await page.getByRole('alert').innerText()))])
     const [opened] = await Promise.all([context.waitForEvent('page'), link.click()])
     return person(watch(opened), t, who)
   }

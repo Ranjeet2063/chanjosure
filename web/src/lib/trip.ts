@@ -61,6 +61,33 @@ export async function submit<T>(tx: Tx<T>): Promise<Done<T>> {
   return { value: sent.result.unwrap(), txHash }
 }
 
+/**
+ * A transaction prepared against a registry that someone else has just changed
+ * can fail. The network's "failed" is final, so it is safe to prepare it again.
+ */
+export async function retry<T>(build: () => Promise<Tx<T>>, tries = 3): Promise<Done<T>> {
+  let status: string | undefined
+  const watched = async (): Promise<Tx<T>> => {
+    const tx = await build()
+    return {
+      simulation: tx.simulation,
+      signAndSend: async () => {
+        const sent = await tx.signAndSend()
+        status = sent.getTransactionResponse?.status
+        return sent
+      },
+    }
+  }
+  for (;;) {
+    status = undefined
+    try {
+      return await submit(await watched())
+    } catch (e) {
+      if (status !== 'FAILED' || --tries < 1) throw e
+    }
+  }
+}
+
 /** An unsent transaction dies after this, so it cannot land long after an error. */
 const TIMEOUT = { timeoutInSeconds: 45 }
 
@@ -162,7 +189,7 @@ export async function trip(signer: Keypair) {
     ...basicNodeSigner(signer, PASSPHRASE),
   })
   const send = async <T = void>(method: string, args: Record<string, unknown>) =>
-    submit((await contract[method](args, TIMEOUT)) as Tx<T>)
+    retry(async () => (await contract[method](args, TIMEOUT)) as Tx<T>)
 
   return {
     createProgram: (name: string, amount: number, dailyCap: number) =>

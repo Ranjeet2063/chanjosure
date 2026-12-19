@@ -24,16 +24,11 @@ export function savedTrial(program: number): Trial | undefined {
 export async function createTrial(donor: TripClient, program: number, names: { clinic: string; town: string; agent: string }): Promise<Trial> {
   const keys = await Promise.all([createFunded(), createFunded(), createFunded()])
   const [manager, clerk, agent] = await Promise.all(keys.map(trip))
-  const [{ value: center }] = await Promise.all([
-    manager.registerCenter(program, names.clinic, names.town),
-    agent.registerAgent(program, names.agent),
-  ])
-  await donor.setCenter(program, center, true)
-  await Promise.all([
-    donor.setMember(program, keys[2].publicKey(), true),
-    manager.setOffered(program, DEFAULT_OFFERED),
-    clerk.joinCenter(program, center, 'Clerk'),
-  ])
+  // One change to the list of members at a time.
+  const { value: center } = await manager.registerCenter(program, names.clinic, names.town)
+  await Promise.all([donor.setCenter(program, center, true), agent.registerAgent(program, names.agent)])
+  await Promise.all([manager.setOffered(program, DEFAULT_OFFERED), clerk.joinCenter(program, center, 'Clerk')])
+  await donor.setMember(program, keys[2].publicKey(), true)
   await manager.setMember(program, keys[1].publicKey(), true)
   const [Manager, Clerk, Agent] = keys.map((k) => k.secret())
   const trial = { Manager, Clerk, Agent }

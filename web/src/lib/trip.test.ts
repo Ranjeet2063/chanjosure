@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { contractErrorCode } from './errors'
-import { explorerUrl, fromStroops, submit, toStroops } from './trip'
+import { explorerUrl, fromStroops, submit, toStroops, retry } from './trip'
 
 const ok = <T,>(value: T) => ({ unwrap: () => value })
 const sent = (status: string) => ({
@@ -40,4 +40,27 @@ describe('amounts', () => {
 
 it('links to the public explorer', () => {
   expect(explorerUrl('abc123')).toBe('https://stellar.expert/explorer/testnet/tx/abc123')
+})
+
+describe('retry', () => {
+  const sent = (status: string, value = 1) => ({
+    signAndSend: async () => ({ result: { unwrap: () => value }, sendTransactionResponse: { hash: 'h' }, getTransactionResponse: { status } }),
+  })
+  it('builds the transaction again when someone else changed the registry first', async () => {
+    const build = vi.fn().mockResolvedValueOnce(sent('FAILED')).mockResolvedValueOnce(sent('SUCCESS', 2))
+    expect(await retry(build)).toEqual({ value: 2, txHash: 'h' })
+  })
+  it('never sends again when the outcome is unknown, or when the contract refuses', async () => {
+    const lost = vi.fn().mockResolvedValue(sent('NOT_FOUND'))
+    await expect(retry(lost)).rejects.toThrow()
+    expect(lost).toHaveBeenCalledTimes(1)
+    const refused = vi.fn().mockResolvedValue({ ...sent('SUCCESS'), simulation: { error: 'Error(Contract, #2)' } })
+    await expect(retry(refused)).rejects.toThrow('#2')
+    expect(refused).toHaveBeenCalledTimes(1)
+  })
+  it('gives up after three failures', async () => {
+    const build = vi.fn().mockResolvedValue(sent('FAILED'))
+    await expect(retry(build)).rejects.toThrow()
+    expect(build).toHaveBeenCalledTimes(3)
+  })
 })
