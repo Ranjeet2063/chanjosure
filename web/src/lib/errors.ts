@@ -10,11 +10,12 @@ export function contractErrorCode(e: unknown): number | undefined {
 
 /** A sentence a clinic worker or a caregiver can act on. */
 export function errorMessage(e: unknown, t: Texts = en): string {
-  const { contract, invalidCode, notRecorded, unknownOutcome, network, other } = t.errors
+  const { contract, invalidCode, notRecorded, unknownOutcome, demoGone, network, other } = t.errors
   const known = contract[contractErrorCode(e) ?? 0]
   if (known) return known
   if (text(e) === 'Invalid code') return invalidCode
   if (text(e) === 'Not recorded') return notRecorded
   if (text(e) === 'Unknown outcome') return unknownOutcome
+  if (text(e) === 'Demo gone') return demoGone
   return /fetch|network|timeout|timed out/i.test(text(e)) ? network : other
 }

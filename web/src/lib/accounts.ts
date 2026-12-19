@@ -4,7 +4,7 @@ import { FRIENDBOT_URL } from './config'
 export type Role = 'funder' | 'center' | 'agent' | 'parent'
 export type Accounts = Record<Role, Keypair>
 
-async function createFunded(): Promise<Keypair> {
+export async function createFunded(): Promise<Keypair> {
   const keypair = Keypair.random()
   const response = await fetch(`${FRIENDBOT_URL}?addr=${keypair.publicKey()}`)
   if (!response.ok) throw new Error(`Test network: account not funded (${response.status})`)

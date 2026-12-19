@@ -1,10 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { guideStep } from './guide'
-import type { Slip } from './demo'
+import type { CodeState, Stock } from './trip'
 
-const slip = (state: Slip['state']): Slip => ({ code: 'A', vaccine: 'bcg', state, deadline: 0 })
-const at = (stock: 'Available' | 'Absent' | 'Unconfirmed', ...states: Slip['state'][]) =>
-  guideStep({ stock: { bcg: { state: stock, since: 0 } }, slips: states.map(slip) })
+const at = (stock: Stock, ...states: CodeState[]) =>
+  guideStep({ stock: { bcg: { state: stock, since: 0 } }, trips: states.map((state) => ({ state })) })
 
 describe('guideStep', () => {
   it('follows the story in order', () => {
@@ -16,14 +15,14 @@ describe('guideStep', () => {
     expect(at('Absent', 'Vaccinated', 'Claimable')).toBe('pay')
     expect(at('Absent', 'Vaccinated', 'Paid')).toBe('done')
   })
-  it('adapts when the judge marks the first trip as wasted', () => {
+  it('adapts when the first trip is already wasted', () => {
     expect(at('Absent', 'Claimable')).toBe('pay')
     expect(at('Absent', 'Paid')).toBe('done')
   })
-  it('asks for a new announcement if the vaccine was set absent too early', () => {
+  it('asks for a new announcement when nothing is there any more', () => {
     expect(at('Absent', 'Vaccinated')).toBe('announce')
   })
-  it('still lets a caregiver on the road be settled after the vaccine runs out', () => {
+  it('still settles a family on the road after the vaccine runs out', () => {
     expect(at('Absent', 'Vaccinated', 'Reserved')).toBe('no-vaccine')
   })
 })

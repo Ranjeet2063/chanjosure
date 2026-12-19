@@ -3,7 +3,6 @@ import { CONTRACT_ID } from './lib/config'
 import { useDemo } from './lib/useDemo'
 import Demo from './screens/Demo'
 import Home from './screens/Home'
-import Proofs from './ui/Proofs'
 
 export default function App() {
   const t = useTexts()
@@ -27,9 +26,6 @@ export default function App() {
               {demo.busy && say(demo.busy, t)}…
             </p>
             <p className="mt-1 max-w-prose text-slate">{t.starting.note}</p>
-            <div className="mt-6 max-w-sm">
-              <Proofs proofs={demo.proofs} />
-            </div>
           </main>
         )}
         {demo.phase === 'ready' && demo.data && <Demo demo={demo} />}

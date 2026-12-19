@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Actions, DemoData } from '../lib/demo'
 import { errorMessage } from '../lib/errors'
 import { stockText } from '../lib/stock'
@@ -12,10 +12,10 @@ import { en, fr, LanguageProvider, LanguageSwitch, pickLanguage } from '.'
 beforeEach(() => localStorage.clear())
 afterEach(cleanup)
 
-const actions: Actions = { announce: vi.fn(), take: vi.fn(), markVaccinated: vi.fn(), markNoVaccine: vi.fn(), pay: vi.fn() }
+const actions = {} as Actions
 const data: DemoData = {
-  stock: { bcg: { state: 'Absent', since: Date.now() - 21 * 86_400_000 } },
-  funds: { balance: 500, reserved: 0 }, record: { kept: 0, broken: 0 }, slips: [],
+  amount: 10, dailyCap: 20, offered: ['bcg'], stock: { bcg: { state: 'Absent', since: Date.now() - 21 * 86_400_000 } },
+  funds: { balance: 500, reserved: 0 }, record: { kept: 0, broken: 0 }, centerActive: true, agentActive: true, trips: [], proofs: [],
 }
 
 describe('pickLanguage', () => {
@@ -37,17 +37,17 @@ describe('LanguageSwitch', () => {
     const page = (
       <LanguageProvider initial="en">
         <LanguageSwitch />
-        <Health data={data} actions={actions} busy={false} />
-        <Proofs proofs={[{ label: ['announced', 'measles', false], txHash: 'abc' }]} />
+        <Health data={data} slips={[]} actions={actions} busy={false} />
+        <Proofs proofs={[{ label: ['noVaccine', ['mr']], txHash: 'abc', at: 0 }]} />
       </LanguageProvider>
     )
     const { container } = render(page)
-    expect(container.textContent).toContain('Measles announced as absent')
+    expect(container.textContent).toContain('Refund open, missing: Measles and rubella')
     fireEvent.click(screen.getByRole('button', { name: 'Français' }))
     expect(container.textContent).toContain('Vaccins du jour')
     expect(container.textContent).toContain('Manque depuis 21 jours')
-    expect(container.textContent).toContain('Rougeole\u00a0: annoncé absent')
-    expect(container.textContent).not.toMatch(/Available|Check it|caregiver/)
+    expect(container.textContent).toContain('Remboursement ouvert, il manque\u00a0: Rougeole-rubéole (RR)')
+    expect(container.textContent).not.toMatch(/Available|Check it|family arrives/)
     expect(document.documentElement.lang).toBe('fr')
     expect(document.title).toBe(fr.title)
     expect(localStorage.getItem('chanjosure-language')).toBe('fr')
@@ -59,7 +59,7 @@ it('translates a stamp without stamping the slip again', () => {
   const { container } = render(
     <LanguageProvider initial="en">
       <LanguageSwitch />
-      <Slip slip={{ code: '7K3QX-9MZ4T', vaccine: 'bcg', state: 'Paid' }} />
+      <Slip slip={{ code: '7K3QX-9MZ4T', trip: { vaccines: ['bcg'], children: 1, state: 'Paid' } }} />
     </LanguageProvider>,
   )
   const stamp = container.querySelector('.stamp')
@@ -81,5 +81,5 @@ it('leaves no English sentence in the French version', () => {
     return []
   }
   // Names that are the same in both languages.
-  expect(leaves(en, fr).sort()).toEqual(['.health.absent', '.vaccines.bcg', '.vaccines.polio'].sort())
+  expect(leaves(en, fr).sort()).toEqual(['.vaccines.bcg'])
 })

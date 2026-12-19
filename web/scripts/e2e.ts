@@ -1,71 +1,142 @@
-/** Plays the guided demo in a real browser on a small phone, in both languages: `npm run e2e [url]`. */
+/** Plays the guided demo in real browsers on small phones: `npm run e2e [url]`. */
 import assert from 'node:assert/strict'
-import { chromium } from 'playwright'
+import { type BrowserContext, chromium, type Page } from 'playwright'
 import { preview } from 'vite'
 import { en } from '../src/i18n/en'
 import { fr } from '../src/i18n/fr'
 
+type Texts = typeof en
 const server = process.argv[2] ? undefined : await preview({ preview: { port: 4173 } })
 const url = process.argv[2] ?? 'http://localhost:4173/'
 const browser = await chromium.launch()
+const problems: string[] = []
+const began = Date.now()
 
-async function play(locale: string, t: typeof en, other: { name: string; t: typeof en }) {
-  const context = await browser.newContext({ locale, viewport: { width: 360, height: 740 } })
-  const page = await context.newPage()
-  const problems: string[] = []
-  page.on('pageerror', (e) => problems.push(e.message))
-  page.setDefaultTimeout(120_000)
-  const began = Date.now()
-
+/** What one person does on one phone. */
+function person(page: Page, t: Texts, who: string) {
+  const press = (name: string) => page.getByRole('button', { name }).first().click()
   const step = async (n: number) => {
     await page.getByText(t.guide.step(n, 7)).waitFor()
-    console.log(`${locale}: step ${n} reached after ${Math.round((Date.now() - began) / 1000)} s`)
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0, `${who}: step ${n} is too wide`)
+    console.log(`${who}: step ${n} after ${Math.round((Date.now() - began) / 1000)} s`)
   }
-  const press = (name: string) => page.getByRole('button', { name }).first().click()
-  const check = async (texts: typeof en) => {
-    const text = await page.locator('main').innerText()
-    const { Paid, Vaccinated } = texts.slip.stamps
-    for (const expected of ['490 XLM', texts.funder.keptOf(1, 2), texts.funder.missingAt(texts.clinic), Paid!, Vaccinated!]) {
-      assert.ok(text.includes(expected), `missing: ${expected}`)
-    }
-    assert.equal(await page.getByRole('link', { name: texts.demo.check }).count(), 10)
-    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0)
+  const openSlip = async (code: string) => {
+    await page.getByLabel(t.form.label).fill(code)
+    await press(t.form.open)
   }
+  return {
+    page, press, step, openSlip,
+    enter: (role: keyof Texts['roles']) => press((t.roles[role] as { name: string }).name),
+    next: (role: keyof Texts['roles']) => press(t.demo.play((t.roles[role] as { name: string }).name)),
+    announce: () => press(t.health.announce),
+    async take(children: number) {
+      for (let i = 1; i < children; i++) await press(t.parent.more)
+      await press(t.parent.take)
+      await page.getByRole('heading', { name: t.parent.current }).waitFor()
+      const code = (await page.locator('.slip').first().innerText()).match(/[0-9A-Z]{5}-[0-9A-Z]{5}/)
+      assert.ok(code, 'the slip shows its code')
+      return code[0]
+    },
+    vaccinated: () => press(t.health.vaccinated),
+    async missing(vaccine: string) {
+      await page.getByRole('checkbox', { name: t.health.isMissing(t.vaccines[vaccine]) }).check()
+      await press(t.health.openRefund)
+    },
+    pay: () => press(t.agent.pay),
+    async controls(texts = t) {
+      const text = await page.locator('main').innerText()
+      for (const expected of ['490 XLM', texts.funder.keptOf(1, 2), texts.funder.missingAt(texts.clinic), texts.funder.limits]) {
+        assert.ok(text.includes(expected), `missing: ${expected}`)
+      }
+    },
+  }
+}
+async function phone(locale: string): Promise<[BrowserContext, Page]> {
+  const context = await browser.newContext({ locale, viewport: { width: 360, height: 740 } })
+  const page = await context.newPage()
+  page.on('pageerror', (e) => problems.push(e.message))
+  page.setDefaultTimeout(120_000)
+  return [context, page]
+}
 
-  // The page opens in the phone's language.
+/** One phone plays every role, in English. */
+async function alone() {
+  const [context, page] = await phone('en-US')
+  const p = person(page, en, 'one phone')
   await page.goto(url)
-  await press(t.home.start)
-  await step(1)
-  await press(t.health.isAvailable(t.vaccines.bcg))
-  await step(2)
-  await press(t.parent.takeFor(t.vaccines.bcg))
-  await step(3)
-  await press(t.form.use(''))
-  await page.getByRole('button', { name: t.health.vaccinated, exact: true }).click()
-  await step(4)
-  await press(t.parent.takeFor(t.vaccines.bcg))
-  await step(5)
-  await press(t.form.use(''))
-  await page.getByRole('button', { name: t.health.noVaccine, exact: true }).click()
-  await step(6)
-  await press(t.form.use(''))
-  await press(t.agent.pay)
-  await step(7)
-  await check(t)
+  // Any door opens the demo; it then says whose turn it is.
+  await p.enter('parent')
+  await p.step(1)
+  await p.next('center')
+  await p.announce()
+  await p.step(2)
+  await p.next('parent')
+  await p.take(3)
+  await p.step(3)
+  await p.next('center')
+  await p.press(en.form.use(''))
+  await p.vaccinated()
+  await p.step(4)
+  await p.next('parent')
+  await p.take(1)
+  await p.step(5)
+  await p.next('center')
+  await p.press(en.form.use(''))
+  await p.missing('bcg')
+  await p.step(6)
+  await p.next('agent')
+  await p.press(en.form.use(''))
+  await p.pay()
+  await p.step(7)
+  await p.next('funder')
+  await p.controls()
   await page.reload()
-  await step(7)
-  await check(t)
+  await p.step(7)
+  await p.controls()
+  assert.equal(await page.getByRole('link', { name: en.demo.check }).count(), 11)
   // Changing the language keeps the demo and translates what is already recorded.
-  await press(other.name)
-  await page.getByText(other.t.guide.step(7, 7)).waitFor()
-  await check(other.t)
-  assert.deepEqual(problems, [])
+  await p.press('Français')
+  await page.getByText(fr.guide.step(7, 7)).waitFor()
+  await p.controls(fr)
   await context.close()
 }
 
-await play('en-US', en, { name: 'Français', t: fr })
-await play('fr-CD', fr, { name: 'English', t: en })
-console.log('OK: the guided demo works in English and in French, also after a refresh.')
+/** Two phones: the clerk invites a caregiver, in French. */
+async function together() {
+  const [one, clerkPage] = await phone('fr-CD')
+  const [two, familyPage] = await phone('fr-CD')
+  await one.grantPermissions(['clipboard-read', 'clipboard-write'])
+  const clerk = person(clerkPage, fr, 'clerk')
+  const family = person(familyPage, fr, 'caregiver')
+  await clerkPage.goto(url)
+  await clerk.enter('center')
+  await clerk.step(1)
+  await clerk.press(fr.invite.send(fr.roles.parent.name))
+  await clerkPage.getByText(fr.invite.copied).waitFor()
+  const message = await clerkPage.evaluate(() => navigator.clipboard.readText())
+  await familyPage.goto(message.match(/http\S+/)![0])
+  await family.step(1)
+  assert.ok(!familyPage.url().includes('join'), 'the invitation leaves the address bar')
+
+  await clerk.announce()
+  // Nobody touches the caregiver's phone: it learns the news by itself.
+  await family.step(2)
+  const code = await family.take(2)
+  await clerk.step(3)
+  await clerkPage.getByText(fr.health.expected(1, 2)).waitFor()
+  await clerk.openSlip(code)
+  await clerk.missing('bcg')
+  await family.step(6)
+  await familyPage.getByText(fr.parent.refund).waitFor()
+  await familyPage.reload()
+  await familyPage.getByText(code).first().waitFor()
+  await Promise.all([one.close(), two.close()])
+}
+
+await alone()
+await together()
+assert.deepEqual(problems, [])
+console.log('OK: the demo works on one phone and on two, in English and in French, also after a refresh.')
 await browser.close()
 await server?.close()
 process.exit(0)

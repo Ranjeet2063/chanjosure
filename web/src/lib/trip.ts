@@ -1,9 +1,10 @@
-import { Keypair } from '@stellar/stellar-sdk'
+import { type Keypair, rpc, scValToNative, xdr } from '@stellar/stellar-sdk'
 import { Client, basicNodeSigner } from '@stellar/stellar-sdk/contract'
 import { hashCode, normalizeCode } from './code'
 import { CONTRACT_ID, PASSPHRASE, RPC_URL, TOKEN_ID } from './config'
+import type { ChainEvent } from './replay'
 
-export type Stock = 'Available' | 'Absent' | 'Unconfirmed'
+export type Stock = 'Available' | 'Absent' | 'Unconfirmed' | 'NotOffered'
 export type CodeState = 'Reserved' | 'Vaccinated' | 'Claimable' | 'Paid' | 'Expired'
 export interface StockInfo {
   state: Stock
@@ -16,7 +17,8 @@ export interface Done<T> {
 }
 export interface CodeInfo {
   center: string
-  vaccine: string
+  vaccines: string[]
+  children: number
   state: CodeState
   deadline: Date
 }
@@ -91,13 +93,44 @@ export async function getFunds(program: number): Promise<{ balance: number; rese
 }
 
 export async function getCode(program: number, code: string): Promise<CodeInfo> {
-  type Raw = { center: string; vaccine: string; state: Tagged<CodeState>; deadline: bigint }
+  type Raw = { center: string; vaccines: string[]; children: number; state: Tagged<CodeState>; deadline: bigint }
   const raw = (await read<Result<Raw>>('code', { program, code_hash: await hashCode(code) })).unwrap()
   return { ...raw, state: raw.state.tag, deadline: new Date(Number(raw.deadline) * 1000) }
 }
 
 export const getRecord = (program: number, center: string) =>
   read<{ kept: number; broken: number }>('record', { program, center })
+
+const server = new rpc.Server(RPC_URL)
+export const latestLedger = async (): Promise<number> => (await server.getLatestLedger()).sequence
+
+const hex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+/** How a code is named in public. */
+export const codeHash = async (code: string): Promise<string> => hex(await hashCode(code))
+
+/** Reads a program's public events, a few at a time, from where the last call stopped. */
+export function eventReader(program: number, startLedger: number): () => Promise<ChainEvent[]> {
+  const id = xdr.ScVal.scvU32(program).toXDR('base64')
+  const filters: rpc.Api.EventFilter[] = [{ type: 'contract', contractIds: [CONTRACT_ID], topics: [['*', id], ['*', id, '*']] }]
+  const LIMIT = 200
+  const all = new Map<string, ChainEvent>()
+  let cursor: string | undefined
+  return async () => {
+    for (let more = true; more; ) {
+      const page = await server.getEvents(cursor ? { filters, cursor, limit: LIMIT } : { filters, startLedger, limit: LIMIT })
+      for (const e of page.events) {
+        const value = scValToNative(e.value) as Record<string, unknown>
+        if (value.code_hash) value.code_hash = hex(value.code_hash as Uint8Array)
+        all.set(e.id, { name: scValToNative(e.topic[0]), value, at: Date.parse(e.ledgerClosedAt), txHash: e.txHash })
+      }
+      // The network reads a limited stretch of history per call.
+      const reached = page.cursor ? Number(BigInt(page.cursor.split('-')[0]) >> 32n) : page.latestLedger
+      more = page.cursor !== cursor && (page.events.length === LIMIT || reached < page.latestLedger - 1)
+      cursor = page.cursor || cursor
+    }
+    return [...all.values()]
+  }
+}
 
 /** Everything one account can do. The contract decides what is allowed. */
 export async function trip(signer: Keypair) {
@@ -116,14 +149,18 @@ export async function trip(signer: Keypair) {
     addCenter: (program: number, center: string, name: string) => send('add_center', { program, center, name }),
     addAgent: (program: number, agent: string) => send('add_agent', { program, agent }),
     fund: (program: number, amount: number) => send('fund', { program, from: me, amount: toStroops(amount) }),
-    confirm: (program: number, vaccine: string, available: boolean) =>
-      send('confirm', { program, center: me, vaccine, available }),
-    takeCode: async (program: number, center: string, vaccine: string, code: string) =>
-      send('take_code', { program, center, vaccine, code_hash: await hashCode(code) }),
+    setCenterActive: (program: number, center: string, active: boolean) => send('set_center_active', { program, center, active }),
+    setAgentActive: (program: number, agent: string, active: boolean) => send('set_agent_active', { program, agent, active }),
+    setDailyCap: (program: number, cap: number) => send('set_daily_cap', { program, daily_cap: cap }),
+    setOffered: (program: number, vaccines: string[]) => send('set_offered', { program, center: me, vaccines }),
+    announce: (program: number, available: string[], absent: string[]) =>
+      send('announce', { program, center: me, available, absent }),
+    takeCode: async (program: number, center: string, vaccines: string[], children: number, code: string) =>
+      send('take_code', { program, center, vaccines, children, code_hash: await hashCode(code) }),
     markVaccinated: async (program: number, code: string) =>
       send('mark_vaccinated', { program, center: me, code_hash: await hashCode(code) }),
-    markWastedTrip: async (program: number, code: string) =>
-      send('mark_wasted_trip', { program, center: me, code_hash: await hashCode(code) }),
+    markWastedTrip: async (program: number, code: string, missing: string[]) =>
+      send('mark_wasted_trip', { program, center: me, code_hash: await hashCode(code), missing }),
     redeem: (program: number, code: string) =>
       send<bigint>('redeem', { program, agent: me, code: new TextEncoder().encode(normalizeCode(code)) }),
     expire: async (program: number, code: string) =>

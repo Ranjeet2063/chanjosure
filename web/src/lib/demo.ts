@@ -1,41 +1,34 @@
-import type { Label } from '../i18n'
-import type { CodeState, StockInfo } from './trip'
+import type { Role } from './accounts'
+import type { DemoData, Trip } from './replay'
 
-export const VACCINES = ['bcg', 'polio', 'penta', 'measles']
+export type { DemoData, Proof, Trip } from './replay'
 
-/** Fixed refund for one wasted trip, in test XLM. */
+/** Refund for one wasted trip, in test XLM. */
 export const REFUND = 10
 /** As written in the contract. Screens show `t.clinic`. */
 export const CLINIC_NAME = 'Demo health centre'
 
-/** A guarantee slip, as the caregiver would write it on paper. */
+/** A slip this phone holds: only here is the code readable. */
 export interface Slip {
   code: string
-  vaccine: string
-  state: CodeState
-  /** Milliseconds since 1970. */
-  deadline: number
-}
-export interface Proof {
-  label: Label
-  txHash?: string
-}
-export interface DemoData {
-  stock: Record<string, StockInfo>
-  funds: { balance: number; reserved: number }
-  record: { kept: number; broken: number }
-  slips: Slip[]
+  trip: Trip
 }
 export interface Actions {
-  announce(vaccine: string, available: boolean): void
-  take(vaccine: string): void
+  setOffered(vaccines: string[]): void
+  announce(available: string[], absent: string[]): void
+  take(vaccines: string[], children: number): void
   markVaccinated(code: string): void
-  markNoVaccine(code: string): void
+  markMissing(code: string, missing: string[]): void
   pay(code: string): void
+  setCenterActive(active: boolean): void
+  setAgentActive(active: boolean): void
+  setDailyCap(cap: number): void
 }
 export interface ScreenProps {
   data: DemoData
+  slips: Slip[]
   actions: Actions
   /** True while a transaction is on its way. */
   busy: boolean
 }
+export const ROLES: Role[] = ['parent', 'center', 'agent', 'funder']

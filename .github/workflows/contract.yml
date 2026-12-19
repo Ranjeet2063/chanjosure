@@ -26,3 +26,31 @@ jobs:
           name: guaranteed_trip
           path: target/wasm32v1-none/release/guaranteed_trip.wasm
           if-no-files-found: error
+
+  # A fresh copy of the contract on the test network, used by the real site.
+  try-on-testnet:
+    needs: test-and-build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: stellar/stellar-cli@v30.1.0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v7
+        with:
+          name: guaranteed_trip
+      - name: Deploy with a throwaway account
+        run: |
+          stellar keys generate trial --fund --network testnet
+          id=$(stellar contract deploy --wasm guaranteed_trip.wasm --source-account trial --network testnet)
+          echo "Contract: $id"
+          echo "VITE_CONTRACT_ID=$id" >> "$GITHUB_ENV"
+      - run: npm ci
+        working-directory: web
+      - run: npm run smoke
+        working-directory: web
+      - run: npx playwright install --with-deps chromium
+        working-directory: web
+      - run: npm run build && npm run e2e
+        working-directory: web

@@ -1,70 +1,40 @@
 import { Keypair } from '@stellar/stellar-sdk'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Label } from '../i18n'
-import { type Accounts, createDemoAccounts, type Role } from './accounts'
+import { createDemoAccounts, createFunded, type Role } from './accounts'
 import { attempt } from './attempt'
 import { newCode } from './code'
-import { type Actions, CLINIC_NAME, type DemoData, type Proof, REFUND, type Slip, VACCINES } from './demo'
-import { contractErrorCode } from './errors'
-import { type CodeInfo, type Done, getCode, getFunds, getRecord, getStock, trip, type TripClient } from './trip'
+import { type Actions, CLINIC_NAME, type DemoData, REFUND, ROLES, type Slip } from './demo'
+import { type Invite, inviteLink, readInvite } from './invite'
+import { type ChainEvent, replay } from './replay'
+import { codeHash, type Done, eventReader, latestLedger, trip, type TripClient } from './trip'
+import { DEFAULT_OFFERED } from './vaccines'
 
 const DAILY_CAP = 20
 const FUND = 500
-const STORE = 'chanjosure-demo-3'
+const STORE = 'chanjosure-demo-4'
+const POLL = 5000
 
-interface Session {
-  program: number
-  accounts: Accounts
-}
-interface Saved {
-  program: number
+interface Session extends Omit<Invite, 'key'> {
   /** Secrets of throwaway testnet accounts, kept in this tab only. */
-  keys: Record<Role, string>
-  slips: Slip[]
-  proofs: Proof[]
+  keys: Partial<Record<Role, string>>
+  /** Codes taken on this phone, with their public name. */
+  codes: { code: string; hash: string }[]
 }
 
-function load(): Saved | undefined {
+function load(): Session | undefined {
   try {
     return JSON.parse(sessionStorage.getItem(STORE) ?? 'null') ?? undefined
   } catch {
     return undefined
   }
 }
-function save(value: Saved | null): void {
+function save(value: Session | undefined): void {
   try {
     if (value) sessionStorage.setItem(STORE, JSON.stringify(value))
     else sessionStorage.removeItem(STORE)
   } catch {
     // Private mode: the demo still works, it only forgets on refresh.
-  }
-}
-
-const mapRoles = <A, B>(from: Record<Role, A>, f: (a: A) => B): Record<Role, B> => ({
-  funder: f(from.funder), center: f(from.center), agent: f(from.agent), parent: f(from.parent),
-})
-
-async function findCode(program: number, code: string): Promise<CodeInfo | undefined> {
-  try {
-    return await getCode(program, code)
-  } catch (e) {
-    if (contractErrorCode(e) === 1) return undefined
-    throw e
-  }
-}
-
-async function readChain(program: number, center: string, slips: Slip[]): Promise<DemoData> {
-  const [stocks, funds, record, infos] = await Promise.all([
-    Promise.all(VACCINES.map((v) => getStock(program, center, v))),
-    getFunds(program),
-    getRecord(program, center),
-    Promise.all(slips.map((s) => getCode(program, s.code))),
-  ])
-  return {
-    stock: Object.fromEntries(VACCINES.map((v, i) => [v, stocks[i]])),
-    funds,
-    record,
-    slips: slips.map((s, i) => ({ ...s, state: infos[i].state, deadline: infos[i].deadline.getTime() })),
   }
 }
 
@@ -75,119 +45,160 @@ export interface Demo {
   checking: boolean
   /** What went wrong, as thrown: the screen puts it into words. */
   error?: unknown
+  program?: number
+  role: Role
+  /** Roles this phone can play. */
+  roles: Role[]
   data?: DemoData
-  proofs: Proof[]
+  slips: Slip[]
   actions: Actions
-  start(): void
-  restart(): void
+  start(role: Role): void
+  play(role: Role): void
+  invite(role: Role): string
+  leave(): void
 }
 
 export function useDemo(): Demo {
-  const [phase, setPhase] = useState<Demo['phase']>('home')
+  const [session, setSession] = useState<Session>()
+  const [starting, setStarting] = useState(false)
   const [busy, setBusy] = useState<Label>()
   const [checking, setChecking] = useState(false)
   const [error, setError] = useState<unknown>()
   const [data, setData] = useState<DemoData>()
-  const [proofs, setProofs] = useState<Proof[]>([])
-  const session = useRef<Session>(undefined)
-  const clients = useRef<Partial<Record<Role, Promise<TripClient>>>>({})
   const sending = useRef(false)
+  const clients = useRef<Partial<Record<Role, Promise<TripClient>>>>({})
+  const reader = useRef<() => Promise<ChainEvent[]>>(undefined)
 
-  const as = (role: Role): Promise<TripClient> => {
-    const client = (clients.current[role] ??= trip(session.current!.accounts[role]))
-    client.catch(() => delete clients.current[role])
-    return client
-  }
-
-  const open = useCallback(async (next: Session, slips: Slip[]) => {
-    session.current = next
-    clients.current = {}
-    setData(await readChain(next.program, next.accounts.center.publicKey(), slips))
-    setPhase('ready')
+  const update = useCallback((next: Session | undefined) => {
+    save(next)
+    setSession(next)
   }, [])
 
-  // A refresh brings the same demo back.
-  useEffect(() => {
-    const saved = load()
-    if (!saved) return
-    setPhase('starting')
-    setBusy(['reopening'])
-    setProofs(saved.proofs)
-    const accounts = mapRoles(saved.keys, (key) => Keypair.fromSecret(key))
-    open({ program: saved.program, accounts }, saved.slips)
-      .catch((e) => {
-        // The program is gone after a testnet reset: start over.
-        if (contractErrorCode(e) !== undefined) save(null)
-        setProofs([])
-        setPhase('home')
-        setError(e)
-      })
-      .finally(() => setBusy(undefined))
-  }, [open])
+  const refresh = useCallback(async (): Promise<DemoData> => {
+    const read = reader.current!
+    const next = replay(await read(), Date.now())
+    // The demo may have changed while the network was answering.
+    if (read === reader.current) setData(next)
+    return next
+  }, [])
 
-  useEffect(() => {
-    if (phase !== 'ready' || !session.current || !data) return
-    const { program, accounts } = session.current
-    save({ program, keys: mapRoles(accounts, (k) => k.secret()), slips: data.slips, proofs })
-  }, [phase, data, proofs])
+  const open = useCallback(
+    async (next: Session) => {
+      clients.current = {}
+      reader.current = eventReader(next.program, next.ledger)
+      const { proofs } = await refresh()
+      if (!proofs.length) {
+        save(undefined)
+        throw new Error('Demo gone')
+      }
+      update(next)
+    },
+    [refresh, update],
+  )
 
-  const start = async () => {
+  const begin = useCallback(async (run: () => Promise<void>) => {
     if (sending.current) return
     sending.current = true
     setError(undefined)
-    setProofs([])
-    setPhase('starting')
-    const step = async <T,>(label: Label, run: () => Promise<Done<T>>): Promise<T> => {
-      setBusy(label)
-      const { value, txHash } = await run()
-      setProofs((p) => [...p, { label, txHash }])
-      return value
-    }
+    setStarting(true)
     try {
-      setBusy(['accounts'])
-      const accounts = await createDemoAccounts()
-      const funder = await trip(accounts.funder)
-      const program = await step(['program'], () => funder.createProgram(REFUND, DAILY_CAP))
-      const center = accounts.center.publicKey()
-      await step(['clinic'], () => funder.addCenter(program, center, CLINIC_NAME))
-      await step(['agent'], () => funder.addAgent(program, accounts.agent.publicKey()))
-      await step(['filled', FUND], () => funder.fund(program, FUND))
-      await open({ program, accounts }, [])
+      await run()
     } catch (e) {
-      setPhase('home')
       setError(e)
     } finally {
+      setStarting(false)
       setBusy(undefined)
       sending.current = false
     }
+  }, [])
+
+  // An invitation opens its demo; a refresh brings the same demo back.
+  useEffect(() => {
+    const enter = () => {
+      const invite = readInvite(location.hash)
+      const saved = load()
+      if (invite) {
+        // The key leaves the address bar at once.
+        history.replaceState(null, '', location.pathname + location.search)
+        void begin(async () => {
+          setBusy(['joining'])
+          const { key, ...rest } = invite
+          const secret = key ?? (await createFunded()).secret()
+          await open({ ...rest, keys: { [rest.role]: secret }, codes: [] })
+        })
+      } else if (saved) {
+        void begin(async () => {
+          setBusy(['reopening'])
+          await open(saved)
+        })
+      }
+    }
+    enter()
+    const onHash = () => readInvite(location.hash) && enter()
+    addEventListener('hashchange', onHash)
+    return () => removeEventListener('hashchange', onHash)
+  }, [begin, open])
+
+  // What another phone does shows up here within seconds.
+  const program = session?.program
+  useEffect(() => {
+    if (!program) return
+    const timer = setInterval(() => {
+      if (!document.hidden && !sending.current) refresh().catch(() => {})
+    }, POLL)
+    return () => clearInterval(timer)
+  }, [program, refresh])
+
+  const start = (role: Role) =>
+    begin(async () => {
+      setBusy(['accounts'])
+      const [accounts, ledger] = await Promise.all([createDemoAccounts(), latestLedger()])
+      const [center, agent] = [accounts.center.publicKey(), accounts.agent.publicKey()]
+      const [funder, clerk] = await Promise.all([trip(accounts.funder), trip(accounts.center)])
+      setBusy(['program'])
+      const { value: id } = await funder.createProgram(REFUND, DAILY_CAP)
+      setBusy(['center', true])
+      await funder.addCenter(id, center, CLINIC_NAME)
+      setBusy(['filled', FUND])
+      const fund = async () => {
+        await funder.addAgent(id, agent)
+        await funder.fund(id, FUND)
+      }
+      await Promise.all([fund(), clerk.setOffered(id, DEFAULT_OFFERED)])
+      const keys = Object.fromEntries(ROLES.map((r) => [r, accounts[r].secret()]))
+      await open({ program: id, ledger, center, agent, role, keys, codes: [] })
+    })
+
+  const as = (role: Role): Promise<TripClient> => {
+    const secret = session?.keys[role]
+    if (!secret) throw new Error('Wrong phone')
+    const client = (clients.current[role] ??= trip(Keypair.fromSecret(secret)))
+    client.catch(() => delete clients.current[role])
+    return client
   }
 
   const act = async (
     role: Role,
     label: Label,
     run: (client: TripClient, program: number) => Promise<Done<unknown>>,
-    landed: (program: number) => Promise<boolean>,
-    slip?: { code: string },
+    landed: (d: DemoData) => boolean,
+    take?: { code: string; hash: string },
   ) => {
     // The ref, not the state, stops a fast double click.
-    if (sending.current || !session.current || !data) return
+    if (sending.current || !session) return
     sending.current = true
-    const { program, accounts } = session.current
     setBusy(label)
     setError(undefined)
+    // Kept before sending, so a lost connection never loses a code.
+    if (take) update({ ...session, codes: [...session.codes, take] })
     try {
-      const { txHash } = await attempt(
-        async () => run(await as(role), program),
-        () => landed(program),
+      await attempt(
+        async () => run(await as(role), session.program),
+        async () => landed(await refresh()),
         () => setChecking(true),
       )
-      setProofs((p) => [...p, { label, txHash }])
-      let slips = data.slips
-      if (slip && !slips.some((s) => s.code === slip.code)) {
-        const info = await getCode(program, slip.code)
-        slips = [...slips, { code: slip.code, vaccine: info.vaccine, state: info.state, deadline: info.deadline.getTime() }]
-      }
-      setData(await readChain(program, accounts.center.publicKey(), slips))
+      // The history can be a moment late behind the transaction.
+      for (let i = 0; i < 10 && !landed(await refresh()); i++) await new Promise((done) => setTimeout(done, 1000))
     } catch (e) {
       setError(e)
     } finally {
@@ -197,47 +208,57 @@ export function useDemo(): Demo {
     }
   }
 
-  const stateIs = (code: string, ...states: string[]) => async (program: number) => {
-    const info = await findCode(program, code)
-    return info !== undefined && states.includes(info.state)
+  const same = (a: string[], b: string[]) => a.length === b.length && a.every((v) => b.includes(v))
+  const settle = async (role: Role, label: Label, code: string, states: string[], run: (c: TripClient, p: number) => Promise<Done<unknown>>) => {
+    const hash = await codeHash(code)
+    return act(role, label, run, (d) => d.trips.some((t) => t.hash === hash && states.includes(t.state)))
   }
+  const count = data?.proofs.length ?? 0
 
   const actions: Actions = {
-    announce: (vaccine, available) =>
-      act(
-        'center',
-        ['announced', vaccine, available],
-        (c, p) => c.confirm(p, vaccine, available),
-        async (p) =>
-          (await getStock(p, session.current!.accounts.center.publicKey(), vaccine)).state === (available ? 'Available' : 'Absent'),
-      ),
-    take: (vaccine) => {
+    setOffered: (vaccines) =>
+      act('center', ['offered', vaccines.length], (c, p) => c.setOffered(p, vaccines), (d) => same(d.offered, vaccines) && d.proofs.length > count),
+    announce: (available, absent) =>
+      act('center', ['announced', available, absent], (c, p) => c.announce(p, available, absent), (d) => d.proofs.length > count &&
+        available.every((v) => d.stock[v]?.state === 'Available') && absent.every((v) => d.stock[v]?.state === 'Absent')),
+    take: async (vaccines, children) => {
       const code = newCode()
-      const center = session.current!.accounts.center.publicKey()
-      return act(
-        'parent',
-        ['taken', vaccine],
-        (c, p) => c.takeCode(p, center, vaccine, code),
-        async (p) => (await findCode(p, code)) !== undefined,
-        { code },
-      )
+      const hash = await codeHash(code)
+      return act('parent', ['taken', children, vaccines], (c, p) => c.takeCode(p, session!.center, vaccines, children, code),
+        (d) => d.trips.some((t) => t.hash === hash), { code, hash })
     },
-    markVaccinated: (code) =>
-      act('center', ['vaccinated', code], (c, p) => c.markVaccinated(p, code), stateIs(code, 'Vaccinated'), { code }),
-    markNoVaccine: (code) =>
-      act('center', ['noVaccine', code], (c, p) => c.markWastedTrip(p, code), stateIs(code, 'Claimable', 'Paid'), { code }),
-    pay: (code) =>
-      act('agent', ['paid', code], (c, p) => c.redeem(p, code), stateIs(code, 'Paid'), { code }),
+    markVaccinated: (code) => settle('center', ['vaccinated'], code, ['Vaccinated'], (c, p) => c.markVaccinated(p, code)),
+    markMissing: (code, missing) =>
+      settle('center', ['noVaccine', missing], code, ['Claimable', 'Paid'], (c, p) => c.markWastedTrip(p, code, missing)),
+    pay: (code) => settle('agent', ['paid', data?.amount ?? REFUND], code, ['Paid'], (c, p) => c.redeem(p, code)),
+    setCenterActive: (active) =>
+      act('funder', ['center', active], (c, p) => c.setCenterActive(p, session!.center, active), (d) => d.centerActive === active),
+    setAgentActive: (active) =>
+      act('funder', ['agent', active], (c, p) => c.setAgentActive(p, session!.agent, active), (d) => d.agentActive === active),
+    setDailyCap: (cap) => act('funder', ['cap', cap], (c, p) => c.setDailyCap(p, cap), (d) => d.dailyCap === cap),
   }
 
-  const restart = () => {
-    save(null)
-    session.current = undefined
-    setData(undefined)
-    setProofs([])
-    setError(undefined)
-    setPhase('home')
-  }
+  const slips = useMemo(
+    () => (session?.codes ?? []).flatMap(({ code, hash }) => {
+      const found = data?.trips.find((t) => t.hash === hash)
+      return found ? [{ code, trip: found }] : []
+    }),
+    [session, data],
+  )
 
-  return { phase, busy, checking, error, data, proofs, actions, start, restart }
+  return {
+    phase: starting ? 'starting' : session && data ? 'ready' : 'home',
+    busy, checking, error, data, slips, actions, start,
+    program: session?.program,
+    role: session?.role ?? 'parent',
+    roles: session ? ROLES.filter((r) => session.keys[r]) : [],
+    play: (role) => session?.keys[role] && update({ ...session, role }),
+    invite: (role) => inviteLink(location.href, { ...session!, role, key: session!.keys[role] }),
+    leave: () => {
+      reader.current = undefined
+      update(undefined)
+      setData(undefined)
+      setError(undefined)
+    },
+  }
 }

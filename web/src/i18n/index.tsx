@@ -1,8 +1,8 @@
 import { createContext, type ReactNode, useContext, useEffect, useState } from 'react'
-import { en } from './en'
+import { en, vaccineName } from './en'
 import { fr } from './fr'
 
-export { en, fr }
+export { en, fr, vaccineName }
 export type Texts = typeof en
 export type Language = 'en' | 'fr'
 const TEXTS: Record<Language, Texts> = { en, fr }
