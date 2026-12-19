@@ -5,7 +5,7 @@ mod types;
 pub use types::*;
 
 use soroban_sdk::{
-    contract, contractimpl, token::TokenClient, Address, Bytes, BytesN, Env, String, Symbol,
+    contract, contractimpl, token::TokenClient, Address, Bytes, BytesN, Env, String, Symbol, Vec,
 };
 use storage::Key;
 
@@ -13,6 +13,10 @@ use storage::Key;
 const DAY: u64 = 86_400;
 /// Time a caregiver has to collect a refund.
 const CLAIM_WINDOW: u64 = 7 * DAY;
+/// One family, one trip.
+const MAX_CHILDREN: u32 = 5;
+/// Keeps every list small enough for one transaction.
+const MAX_VACCINES: u32 = 20;
 
 #[contract]
 pub struct GuaranteedTrip;
@@ -36,50 +40,146 @@ impl GuaranteedTrip {
             &env,
             &Key::Program(id),
             &Program {
-                admin,
+                admin: admin.clone(),
                 token,
                 amount,
                 daily_cap,
             },
         );
+        events::Opened {
+            program: id,
+            admin,
+            amount,
+            daily_cap,
+        }
+        .publish(&env);
         Ok(id)
     }
 
     /// Approves a clinic. The name is public: never use a person's name.
     pub fn add_center(env: Env, program: u32, center: Address, name: String) -> Result<(), Error> {
         storage::program(&env, program)?.admin.require_auth();
-        storage::put(&env, &Key::Center(program, center), &name);
+        put_center(&env, program, center, Center { name, active: true });
         Ok(())
     }
 
     /// Approves a pay point, such as a shop or a mobile money agent.
     pub fn add_agent(env: Env, program: u32, agent: Address) -> Result<(), Error> {
         storage::program(&env, program)?.admin.require_auth();
-        storage::put(&env, &Key::Agent(program, agent), &true);
+        put_agent(&env, program, agent, true);
         Ok(())
     }
 
-    /// The clinic's announcement for one vaccine.
-    pub fn confirm(
+    /// Suspends or restores a clinic. Suspended, it makes no new promise, but
+    /// families who already hold a code keep their guarantee.
+    pub fn set_center_active(
         env: Env,
         program: u32,
         center: Address,
-        vaccine: Symbol,
-        available: bool,
+        active: bool,
     ) -> Result<(), Error> {
-        storage::require_center(&env, program, &center)?;
-        announce(&env, program, center, vaccine, available);
+        storage::program(&env, program)?.admin.require_auth();
+        let Center { name, .. } = storage::center(&env, program, &center).ok_or(Error::NotFound)?;
+        put_center(&env, program, center, Center { name, active });
+        Ok(())
+    }
+
+    /// Suspends or restores a pay point.
+    pub fn set_agent_active(
+        env: Env,
+        program: u32,
+        agent: Address,
+        active: bool,
+    ) -> Result<(), Error> {
+        storage::program(&env, program)?.admin.require_auth();
+        storage::agent(&env, program, &agent).ok_or(Error::NotFound)?;
+        put_agent(&env, program, agent, active);
+        Ok(())
+    }
+
+    /// Changes how many codes each clinic can give per UTC day.
+    pub fn set_daily_cap(env: Env, program: u32, daily_cap: u32) -> Result<(), Error> {
+        let mut entry = storage::program(&env, program)?;
+        entry.admin.require_auth();
+        entry.daily_cap = daily_cap;
+        storage::put(&env, &Key::Program(program), &entry);
+        events::CapChanged { program, daily_cap }.publish(&env);
+        Ok(())
+    }
+
+    pub fn program(env: Env, program: u32) -> Result<Program, Error> {
+        storage::program(&env, program)
+    }
+
+    pub fn center_active(env: Env, program: u32, center: Address) -> bool {
+        storage::center(&env, program, &center).is_some_and(|c| c.active)
+    }
+
+    pub fn agent_active(env: Env, program: u32, agent: Address) -> bool {
+        storage::agent(&env, program, &agent) == Some(true)
+    }
+
+    /// The clinic lists the vaccines given in its area. Past announcements are
+    /// kept, so taking a vaccine off the list does not erase a stockout.
+    pub fn set_offered(
+        env: Env,
+        program: u32,
+        center: Address,
+        vaccines: Vec<Symbol>,
+    ) -> Result<(), Error> {
+        storage::require_active_center(&env, program, &center)?;
+        check_list(&vaccines)?;
+        storage::put(&env, &Key::Offered(program, center.clone()), &vaccines);
+        events::OfferedChanged {
+            program,
+            center,
+            vaccines,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    pub fn offered(env: Env, program: u32, center: Address) -> Vec<Symbol> {
+        storage::offered(&env, program, &center)
+    }
+
+    /// The clinic's announcement for the day, in one signature.
+    pub fn announce(
+        env: Env,
+        program: u32,
+        center: Address,
+        available: Vec<Symbol>,
+        absent: Vec<Symbol>,
+    ) -> Result<(), Error> {
+        storage::require_active_center(&env, program, &center)?;
+        let offered = storage::offered(&env, program, &center);
+        for (list, here) in [(available, true), (absent, false)] {
+            check_list(&list)?;
+            for vaccine in list {
+                if !offered.contains(&vaccine) {
+                    return Err(Error::NotOffered);
+                }
+                record_stock(&env, program, &center, vaccine, here);
+            }
+        }
         Ok(())
     }
 
     /// "Available" is good for 24 hours. "Absent" lasts until the vaccine is
     /// back, so a clinic has nothing to repeat during a long stockout.
     pub fn stock(env: Env, program: u32, center: Address, vaccine: Symbol) -> StockView {
+        if !storage::offered(&env, program, &center).contains(&vaccine) {
+            return StockView {
+                state: Stock::NotOffered,
+                since: 0,
+            };
+        }
+        let active = Self::center_active(env.clone(), program, center.clone());
         match storage::announcement(&env, program, &center, &vaccine) {
             Some(a) => StockView {
                 state: if !a.available {
                     Stock::Absent
-                } else if env.ledger().timestamp() < a.at + DAY {
+                } else if active && env.ledger().timestamp() < a.at + DAY {
                     Stock::Available
                 } else {
                     Stock::Unconfirmed
@@ -104,16 +204,24 @@ impl GuaranteedTrip {
         let mut funds = storage::funds(&env, program);
         funds.balance += amount;
         storage::put(&env, &Key::Funds(program), &funds);
+        events::Funded {
+            program,
+            from,
+            amount,
+        }
+        .publish(&env);
         Ok(())
     }
 
-    /// Takes a guarantee code before the trip. Only the code's SHA-256 hash is
-    /// published, and the caregiver signs nothing.
+    /// Takes one guarantee code for a family trip, with every vaccine it counts
+    /// on. Only the code's SHA-256 hash is published, and the caregiver signs
+    /// nothing.
     pub fn take_code(
         env: Env,
         program: u32,
         center: Address,
-        vaccine: Symbol,
+        vaccines: Vec<Symbol>,
+        children: u32,
         code_hash: BytesN<32>,
     ) -> Result<(), Error> {
         let Program {
@@ -122,9 +230,18 @@ impl GuaranteedTrip {
         if storage::code(&env, program, &code_hash).is_ok() {
             return Err(Error::CodeTaken);
         }
-        let stock = Self::stock(env.clone(), program, center.clone(), vaccine.clone());
-        if stock.state != Stock::Available {
-            return Err(Error::NotAvailable);
+        check_list(&vaccines)?;
+        if vaccines.is_empty() || !(1..=MAX_CHILDREN).contains(&children) {
+            return Err(Error::InvalidRequest);
+        }
+        if !Self::center_active(env.clone(), program, center.clone()) {
+            return Err(Error::NotApproved);
+        }
+        for vaccine in vaccines.iter() {
+            let stock = Self::stock(env.clone(), program, center.clone(), vaccine);
+            if stock.state != Stock::Available {
+                return Err(Error::NotAvailable);
+            }
         }
         let now = env.ledger().timestamp();
         let day_key = Key::DayCount(program, center.clone(), now / DAY);
@@ -142,7 +259,8 @@ impl GuaranteedTrip {
         storage::put(&env, &day_key, &(given + 1));
         let code = Code {
             center: center.clone(),
-            vaccine,
+            vaccines: vaccines.clone(),
+            children,
             state: CodeState::Reserved,
             deadline: now + DAY,
         };
@@ -151,6 +269,8 @@ impl GuaranteedTrip {
             program,
             center,
             code_hash,
+            vaccines,
+            children,
         }
         .publish(&env);
         Ok(())
@@ -165,7 +285,7 @@ impl GuaranteedTrip {
         storage::code(&env, program, &code_hash)
     }
 
-    /// The vaccine was there: the code closes and nothing is paid.
+    /// Every vaccine was there: the code closes and nothing is paid.
     pub fn mark_vaccinated(
         env: Env,
         program: u32,
@@ -188,15 +308,20 @@ impl GuaranteedTrip {
         Ok(())
     }
 
-    /// The caregiver came for nothing. The refund opens for 7 days and the
-    /// vaccine becomes absent for everyone, in the same step.
+    /// A promised vaccine is missing, so the family must travel again. The refund
+    /// opens for 7 days and the missing vaccines become absent for everyone.
     pub fn mark_wasted_trip(
         env: Env,
         program: u32,
         center: Address,
         code_hash: BytesN<32>,
+        missing: Vec<Symbol>,
     ) -> Result<(), Error> {
         let mut code = open_code(&env, program, &center, &code_hash)?;
+        check_list(&missing)?;
+        if missing.is_empty() || missing.iter().any(|v| !code.vaccines.contains(&v)) {
+            return Err(Error::InvalidRequest);
+        }
         code.state = CodeState::Claimable;
         code.deadline = env.ledger().timestamp() + CLAIM_WINDOW;
         storage::put(&env, &Key::Code(program, code_hash.clone()), &code);
@@ -207,9 +332,12 @@ impl GuaranteedTrip {
             program,
             center: center.clone(),
             code_hash,
+            missing: missing.clone(),
         }
         .publish(&env);
-        announce(&env, program, center, code.vaccine, false);
+        for vaccine in missing {
+            record_stock(&env, program, &center, vaccine, false);
+        }
         Ok(())
     }
 
@@ -264,6 +392,42 @@ impl GuaranteedTrip {
     }
 }
 
+/// A short list where each vaccine is named once.
+fn check_list(vaccines: &Vec<Symbol>) -> Result<(), Error> {
+    let repeated = || {
+        vaccines
+            .iter()
+            .enumerate()
+            .any(|(i, v)| vaccines.first_index_of(&v) != Some(i as u32))
+    };
+    if vaccines.len() > MAX_VACCINES || repeated() {
+        return Err(Error::InvalidRequest);
+    }
+    Ok(())
+}
+
+fn put_center(env: &Env, program: u32, center: Address, value: Center) {
+    storage::put(env, &Key::Center(program, center.clone()), &value);
+    let Center { name, active } = value;
+    events::CenterChanged {
+        program,
+        center,
+        name,
+        active,
+    }
+    .publish(env);
+}
+
+fn put_agent(env: &Env, program: u32, agent: Address, active: bool) {
+    storage::put(env, &Key::Agent(program, agent.clone()), &active);
+    events::AgentChanged {
+        program,
+        agent,
+        active,
+    }
+    .publish(env);
+}
+
 /// A code this clinic can still settle: its own, not settled yet, less than 24 hours old.
 fn open_code(env: &Env, program: u32, center: &Address, hash: &BytesN<32>) -> Result<Code, Error> {
     storage::require_center(env, program, center)?;
@@ -286,9 +450,9 @@ fn release(env: &Env, program: u32, amount: i128) {
     storage::put(env, &Key::Funds(program), &funds);
 }
 
-fn announce(env: &Env, program: u32, center: Address, vaccine: Symbol, available: bool) {
+fn record_stock(env: &Env, program: u32, center: &Address, vaccine: Symbol, available: bool) {
     let key = Key::Announcement(program, center.clone(), vaccine.clone());
-    let at = match storage::announcement(env, program, &center, &vaccine) {
+    let at = match storage::announcement(env, program, center, &vaccine) {
         // A stockout is dated from its first day.
         Some(last) if !last.available && !available => last.at,
         _ => env.ledger().timestamp(),
@@ -296,7 +460,7 @@ fn announce(env: &Env, program: u32, center: Address, vaccine: Symbol, available
     storage::put(env, &key, &Announcement { available, at });
     events::StockChanged {
         program,
-        center,
+        center: center.clone(),
         vaccine,
         available,
     }

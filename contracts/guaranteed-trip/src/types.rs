@@ -1,4 +1,4 @@
-use soroban_sdk::{contracterror, contracttype, Address, Symbol};
+use soroban_sdk::{contracterror, contracttype, Address, String, Symbol, Vec};
 
 #[contracterror]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, PartialOrd, Ord)]
@@ -14,6 +14,10 @@ pub enum Error {
     WrongState = 8,
     Expired = 9,
     NotExpired = 10,
+    /// The clinic does not give this vaccine.
+    NotOffered = 11,
+    /// Wrong number of children, or a list of vaccines that makes no sense.
+    InvalidRequest = 12,
 }
 
 /// What a caregiver sees for one vaccine at one clinic.
@@ -24,6 +28,8 @@ pub enum Stock {
     Absent,
     /// Never announced, or announced 24 hours ago or more.
     Unconfirmed,
+    /// Not given by this clinic, so nobody should wait for it.
+    NotOffered,
 }
 
 #[contracttype]
@@ -35,6 +41,14 @@ pub struct Program {
     pub amount: i128,
     /// Codes one clinic can give per UTC day.
     pub daily_cap: u32,
+}
+
+/// A clinic. Suspended, it makes no new promise but settles the ones it made.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Center {
+    pub name: String,
+    pub active: bool,
 }
 
 #[contracttype]
@@ -75,12 +89,14 @@ pub enum CodeState {
     Expired,
 }
 
-/// A guarantee code. It is linked to a clinic and a vaccine, never to a person.
+/// A guarantee code for one family trip: one fare, so one refund, however many
+/// children travel. It is linked to a clinic and vaccines, never to a person.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Code {
     pub center: Address,
-    pub vaccine: Symbol,
+    pub vaccines: Vec<Symbol>,
+    pub children: u32,
     pub state: CodeState,
     pub deadline: u64,
 }

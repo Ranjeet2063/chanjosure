@@ -1,6 +1,6 @@
-use soroban_sdk::{contracttype, Address, BytesN, Env, IntoVal, Symbol, TryFromVal, Val};
+use soroban_sdk::{contracttype, Address, BytesN, Env, IntoVal, Symbol, TryFromVal, Val, Vec};
 
-use crate::types::{Announcement, Code, Error, Funds, Program};
+use crate::types::{Announcement, Center, Code, Error, Funds, Program};
 
 /// 120 days, at about one ledger every 5 seconds: longer than most stockouts.
 const KEEP_LEDGERS: u32 = 120 * 17_280;
@@ -13,6 +13,8 @@ pub enum Key {
     Program(u32),
     Center(u32, Address),
     Agent(u32, Address),
+    /// The vaccines a clinic gives in its area.
+    Offered(u32, Address),
     Announcement(u32, Address, Symbol),
     Funds(u32),
     Code(u32, BytesN<32>),
@@ -51,24 +53,45 @@ pub fn program(env: &Env, id: u32) -> Result<Program, Error> {
     get(env, &Key::Program(id)).ok_or(Error::NotFound)
 }
 
-/// Checks that the clinic belongs to the program and signed this call.
-pub fn require_center(env: &Env, program: u32, center: &Address) -> Result<(), Error> {
-    require_member(env, program, Key::Center(program, center.clone()), center)
+pub fn center(env: &Env, program: u32, center: &Address) -> Option<Center> {
+    get(env, &Key::Center(program, center.clone()))
 }
 
-/// Checks that the pay point belongs to the program and signed this call.
-pub fn require_agent(env: &Env, program: u32, agent: &Address) -> Result<(), Error> {
-    require_member(env, program, Key::Agent(program, agent.clone()), agent)
+/// Suspended agents are kept as `false`.
+pub fn agent(env: &Env, program: u32, agent: &Address) -> Option<bool> {
+    get(env, &Key::Agent(program, agent.clone()))
 }
 
-fn require_member(env: &Env, program: u32, key: Key, who: &Address) -> Result<(), Error> {
-    if !env.storage().persistent().has(&key) {
+/// Checks that the clinic belongs to the program, even suspended, and signed this call.
+pub fn require_center(env: &Env, program: u32, who: &Address) -> Result<Center, Error> {
+    let found = center(env, program, who).ok_or(Error::NotApproved)?;
+    who.require_auth();
+    renew(env, &Key::Center(program, who.clone()));
+    renew(env, &Key::Program(program));
+    Ok(found)
+}
+
+pub fn require_active_center(env: &Env, program: u32, who: &Address) -> Result<(), Error> {
+    if require_center(env, program, who)?.active {
+        Ok(())
+    } else {
+        Err(Error::NotApproved)
+    }
+}
+
+/// Checks that the pay point is approved, not suspended, and signed this call.
+pub fn require_agent(env: &Env, program: u32, who: &Address) -> Result<(), Error> {
+    if agent(env, program, who) != Some(true) {
         return Err(Error::NotApproved);
     }
     who.require_auth();
-    renew(env, &key);
+    renew(env, &Key::Agent(program, who.clone()));
     renew(env, &Key::Program(program));
     Ok(())
+}
+
+pub fn offered(env: &Env, program: u32, center: &Address) -> Vec<Symbol> {
+    get(env, &Key::Offered(program, center.clone())).unwrap_or_else(|| Vec::new(env))
 }
 
 pub fn announcement(
