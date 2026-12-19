@@ -45,7 +45,7 @@ function person(page: Page, t: Texts, who: string) {
     pay: () => press(t.agent.pay),
     async controls(texts = t) {
       const text = await page.locator('main').innerText()
-      for (const expected of ['490 XLM', texts.funder.keptOf(1, 2), texts.funder.missingAt(texts.clinic), texts.funder.limits]) {
+      for (const expected of ['49', texts.funder.keptOf(1, 2), texts.funder.missingAt(texts.clinic), texts.funder.limits]) {
         assert.ok(text.includes(expected), `missing: ${expected}`)
       }
     },
@@ -90,6 +90,10 @@ async function alone() {
   await p.step(7)
   await p.next('funder')
   await p.controls()
+  await p.press(en.money.names.CDF)
+  await page.getByText('111,083 FC').waitFor()
+  await p.press(en.money.names.USD)
+  await page.getByText('$49.00').waitFor()
   await page.reload()
   await p.step(7)
   await p.controls()

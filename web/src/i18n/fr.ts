@@ -63,6 +63,13 @@ export const fr: Texts = {
     notOffered: 'Pas donné dans cette zone',
   },
 
+  money: {
+    label: 'Montants en',
+    names: { CDF: 'Franc congolais', USD: 'Dollar américain', EUR: 'Euro' },
+    rate: 'Cours indicatif de la Banque Centrale du Congo, décembre 2026.',
+    demo: 'Dans cette démo, 1 XLM de test représente 1 dollar.',
+  },
+
   roles: {
     label: 'Qui vous êtes',
     parent: { name: 'Parent', duty: 'Vérifier avant de partir et prendre un bon' },
@@ -126,6 +133,7 @@ export const fr: Texts = {
     nothing: 'Aucun de ces vaccins n’est confirmé aujourd’hui, donc pas de bon à prendre. Ne payez pas encore le transport.',
     partly: 'Le bon couvre seulement les vaccins disponibles aujourd’hui.',
     take: 'Prendre mon bon',
+    refundIs: (money) => `Si un vaccin du bon manque, on vous rend ${money}.`,
     one: 'Un seul bon par trajet, quel que soit le nombre d’enfants\u00a0: un transport, un remboursement.',
     current: 'Votre bon',
     currentNote: 'Écrivez ce code sur un papier et montrez-le au centre. Vous pourrez prendre un autre bon quand celui-ci sera réglé.',
@@ -157,7 +165,8 @@ export const fr: Texts = {
   },
   agent: {
     title: 'Rembourser un trajet inutile',
-    intro: (amount) => `Ouvrez le bon. Vous recevez aussitôt ${amount} XLM et vous donnez la même valeur à la famille, en espèces ou par mobile money.`,
+    intro: 'Ouvrez le bon et demandez à la famille quelle devise elle veut.',
+    give: (money) => `Donnez ${money} à la famille, en espèces ou sur son compte mobile money. Le fonds vous rembourse aussitôt.`,
     pay: 'Rembourser le transport',
     paid: 'Trajets que vous avez remboursés',
     suspended: 'Le bailleur a suspendu cet agent. Un autre agent approuvé peut rembourser cette famille.',
@@ -220,7 +229,7 @@ export const fr: Texts = {
     center: (active) => (active ? 'Centre de santé approuvé' : 'Centre de santé suspendu'),
     agent: (active) => (active ? 'Agent mobile money approuvé' : 'Agent mobile money suspendu'),
     cap: (n) => `Limite fixée à ${n} bon${n > 1 ? 's' : ''} par jour`,
-    filled: (amount) => `Fonds alimenté\u00a0: ${amount} XLM`,
+    filled: (amount) => `Fonds alimenté\u00a0: ${amount}\u00a0$`,
     offered: (n) => `Liste de la zone enregistrée\u00a0: ${n} vaccin${n > 1 ? 's' : ''}`,
     announced: (available, absent) =>
       `Annonce du jour\u00a0: ${available.length} vaccin${available.length > 1 ? 's' : ''} présent${available.length > 1 ? 's' : ''}${absent.length ? `, ${absent.length} absent${absent.length > 1 ? 's' : ''}` : ''}`,
@@ -228,7 +237,7 @@ export const fr: Texts = {
       `Bon pris pour ${children} enfant${children > 1 ? 's' : ''}, ${vaccines.length} vaccin${vaccines.length > 1 ? 's' : ''}`,
     vaccinated: () => 'Famille vaccinée, rien à payer',
     noVaccine: (missing) => `Remboursement ouvert, il manque\u00a0: ${missing.map((v) => vaccineName(v, fr)).join(', ')}`,
-    paid: (amount) => `Transport remboursé\u00a0: ${amount} XLM`,
+    paid: (amount) => `Transport remboursé\u00a0: ${amount}\u00a0$`,
     expired: () => 'Bon non utilisé clôturé',
   },
 

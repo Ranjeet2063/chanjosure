@@ -1,19 +1,21 @@
 import { useId, useState } from 'react'
 import { useTexts, vaccineName } from '../i18n'
 import type { ScreenProps } from '../lib/demo'
+import { CurrencyPicker, useMoney } from '../ui/Money'
 import StockTag from '../ui/StockTag'
 
 export default function Funder({ data, actions, busy }: ScreenProps) {
   const { funds, record, stock, trips, offered } = data
   const t = useTexts()
+  const money = useMoney()
   const id = useId()
   const [cap, setCap] = useState<string>()
   const absent = offered.filter((v) => stock[v]?.state === 'Absent')
   const total = record.kept + record.broken
   const limit = Number(cap ?? data.dailyCap)
   const rows: [string, string][] = [
-    [t.funder.balance, `${funds.balance} XLM`],
-    [t.funder.reserved, `${funds.reserved} XLM`],
+    [t.funder.balance, money(funds.balance)],
+    [t.funder.reserved, money(funds.reserved)],
     [t.funder.paid, String(trips.filter((trip) => trip.state === 'Paid').length)],
     [t.funder.kept, total ? t.funder.keptOf(record.kept, total) : t.funder.noTrip],
   ]
@@ -25,6 +27,7 @@ export default function Funder({ data, actions, busy }: ScreenProps) {
     <div className="space-y-10">
       <section>
         <h2 className="text-2xl font-bold">{t.funder.title}</h2>
+        <CurrencyPicker />
         <dl className="mt-4 divide-y divide-ice border-y border-ice">
           {rows.map(([name, value]) => (
             <div key={name} className="flex items-baseline justify-between gap-4 py-3">
@@ -33,6 +36,7 @@ export default function Funder({ data, actions, busy }: ScreenProps) {
             </div>
           ))}
         </dl>
+        <p className="mt-3 text-slate">{t.money.demo}</p>
       </section>
 
       <section>

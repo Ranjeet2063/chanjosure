@@ -24,7 +24,7 @@ const actions = (): Actions => ({
   setCenterActive: vi.fn(), setAgentActive: vi.fn(), setDailyCap: vi.fn(),
 })
 const data = (over: Partial<DemoData> = {}): DemoData => ({
-  amount: 10, dailyCap: 20, offered: ['bcg', 'opv', 'mr', 'cholera'],
+  amount: 1, dailyCap: 20, offered: ['bcg', 'opv', 'mr', 'cholera'],
   stock: {
     bcg: { state: 'Available', since: Date.now() },
     opv: { state: 'Absent', since: Date.now() - 21 * 86_400_000 },
@@ -160,6 +160,7 @@ describe('Agent', () => {
     const { a } = show(Agent, { trips: [trip('Claimable')] }, [slip('Claimable')])
     fireEvent.click(button(`Use ${CODE}`)!)
     fireEvent.click(await screen.findByRole('button', { name: 'Pay transport' }))
+    expect(screen.getByText(/^Give \$1\.00 to the family/)).toBeTruthy()
     expect(a.pay).toHaveBeenCalledWith(CODE)
     cleanup()
     show(Agent, { trips: [trip('Reserved')] })
@@ -173,7 +174,7 @@ describe('Agent', () => {
 describe('Funder', () => {
   it('sees money, stockouts and kept promises', () => {
     const { container } = show(Funder)
-    for (const text of ['90 XLM', '10 XLM', '1 of 3', 'Oral polio', 'Missing for 21 days', 'More than half']) expect(container.textContent).toContain(text)
+    for (const text of ['$90.00', '$10.00', '1 of 3', 'Oral polio', 'Missing for 21 days', 'More than half']) expect(container.textContent).toContain(text)
   })
   it('suspends, restores and limits', () => {
     const { a } = show(Funder, { agentActive: false, record: { kept: 1, broken: 1 } })

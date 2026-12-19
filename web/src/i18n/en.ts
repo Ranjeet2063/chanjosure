@@ -67,6 +67,13 @@ export const en = {
     notOffered: 'Not given in this area',
   },
 
+  money: {
+    label: 'Show amounts in',
+    names: { CDF: 'Congolese franc', USD: 'US dollar', EUR: 'Euro' },
+    rate: 'Indicative rate of the Central Bank of the Congo, December 2026.',
+    demo: 'In this demo, 1 test XLM stands for 1 US dollar.',
+  },
+
   roles: {
     label: 'Who you are',
     parent: { name: 'Caregiver', duty: 'Check before you travel and take a slip' },
@@ -130,6 +137,7 @@ export const en = {
     nothing: 'None of these vaccines is confirmed today, so there is no slip to take. Do not pay for transport yet.',
     partly: 'The slip covers only the vaccines that are available today.',
     take: 'Take my slip',
+    refundIs: (money: string) => `If a vaccine on the slip is missing, you get ${money} back.`,
     one: 'One slip per trip, whatever the number of children: one fare, one refund.',
     current: 'Your slip',
     currentNote: 'Write this code on paper and show it at the clinic. You can take another slip when this one is settled.',
@@ -161,7 +169,8 @@ export const en = {
   },
   agent: {
     title: 'Pay back a wasted trip',
-    intro: (amount: number) => `Open the slip. You receive ${amount} XLM at once and give the family the same value, in cash or mobile money.`,
+    intro: 'Open the slip and ask the family which currency it wants.',
+    give: (money: string) => `Give ${money} to the family, in cash or on its mobile money account. The fund repays you at once.`,
     pay: 'Pay transport',
     paid: 'Trips you paid back',
     suspended: 'The donor suspended this agent. Another approved agent can pay this family.',
@@ -225,7 +234,7 @@ export const en = {
     center: (active: boolean): string => (active ? 'Health centre approved' : 'Health centre suspended'),
     agent: (active: boolean): string => (active ? 'Mobile money agent approved' : 'Mobile money agent suspended'),
     cap: (n: number) => `Limit set to ${plural(n, 'slip')} per day`,
-    filled: (amount: number) => `Fund filled with ${amount} XLM`,
+    filled: (amount: number) => `Fund filled with $${amount}`,
     offered: (n: number) => `Area list saved: ${plural(n, 'vaccine')}`,
     announced: (available: string[], absent: string[]) =>
       `Announced today: ${plural(available.length, 'vaccine')} there${absent.length ? `, ${absent.length} missing` : ''}`,
@@ -233,7 +242,7 @@ export const en = {
       `Slip taken for ${children} ${children > 1 ? 'children' : 'child'}, ${plural(vaccines.length, 'vaccine')}`,
     vaccinated: () => 'Family vaccinated, nothing to pay',
     noVaccine: (missing: string[]): string => `Refund open, missing: ${missing.map((v) => vaccineName(v, en)).join(', ')}`,
-    paid: (amount: number) => `Transport paid back: ${amount} XLM`,
+    paid: (amount: number) => `Transport paid back: $${amount}`,
     expired: () => 'Unused slip closed',
   },
 

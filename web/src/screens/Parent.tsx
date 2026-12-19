@@ -2,11 +2,13 @@ import { useId, useState } from 'react'
 import { useTexts, vaccineName } from '../i18n'
 import type { ScreenProps } from '../lib/demo'
 import { APPOINTMENTS, MAX_CHILDREN, planTrip, ROUTINE, SCHEDULE_URL } from '../lib/vaccines'
+import { CurrencyPicker, useMoney } from '../ui/Money'
 import Slip from '../ui/Slip'
 import StockTag from '../ui/StockTag'
 
 export default function Parent({ data, slips, actions, busy }: ScreenProps) {
   const t = useTexts()
+  const money = useMoney()
   const id = useId()
   const [children, setChildren] = useState<string[]>(['birth'])
   const current = slips.filter((s) => s.trip.state === 'Reserved' || s.trip.state === 'Claimable')
@@ -91,7 +93,9 @@ export default function Parent({ data, slips, actions, busy }: ScreenProps) {
           {plan.covered.length > 0 && data.centerActive ? (
             <>
               {plan.covered.length < all.length && <p className="mt-3 max-w-prose font-semibold">{t.parent.partly}</p>}
-              <button type="button" className="btn btn-main mt-4 text-lg" disabled={busy} onClick={() => actions.take(plan.covered, children.length)}>
+              <p className="mt-4 text-lg font-bold">{t.parent.refundIs(money(data.amount))}</p>
+              <CurrencyPicker />
+              <button type="button" className="btn btn-main text-lg" disabled={busy} onClick={() => actions.take(plan.covered, children.length)}>
                 {t.parent.take}
               </button>
               <p className="mt-3 max-w-prose text-slate">{t.parent.one}</p>

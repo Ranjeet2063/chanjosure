@@ -28,7 +28,7 @@ export interface Proof {
   at: number
 }
 export interface DemoData {
-  /** Refund for one wasted trip, in test XLM. */
+  /** Refund for one wasted trip, in dollars (1 test XLM stands for 1 dollar). */
   amount: number
   dailyCap: number
   offered: string[]

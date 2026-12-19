@@ -81,5 +81,5 @@ it('leaves no English sentence in the French version', () => {
     return []
   }
   // Names that are the same in both languages.
-  expect(leaves(en, fr).sort()).toEqual(['.vaccines.bcg'])
+  expect(leaves(en, fr).sort()).toEqual(['.money.names.EUR', '.vaccines.bcg'])
 })

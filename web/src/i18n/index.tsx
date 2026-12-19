@@ -55,6 +55,8 @@ export function LanguageProvider({ children, initial }: { children: ReactNode; i
 
 export const useTexts = (): Texts => TEXTS[useContext(Context).language]
 
+export const useLanguage = (): Language => useContext(Context).language
+
 export function LanguageSwitch() {
   const { language, setLanguage } = useContext(Context)
   const t = TEXTS[language]

@@ -11,8 +11,8 @@ import { codeHash, type Done, eventReader, latestLedger, trip, type TripClient }
 import { DEFAULT_OFFERED } from './vaccines'
 
 const DAILY_CAP = 20
-const FUND = 500
-const STORE = 'chanjosure-demo-4'
+const FUND = 50
+const STORE = 'chanjosure-demo-5'
 const POLL = 5000
 
 interface Session extends Omit<Invite, 'key'> {

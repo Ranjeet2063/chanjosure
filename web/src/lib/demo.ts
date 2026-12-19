@@ -3,8 +3,8 @@ import type { DemoData, Trip } from './replay'
 
 export type { DemoData, Proof, Trip } from './replay'
 
-/** Refund for one wasted trip, in test XLM. */
-export const REFUND = 10
+/** Refund for one wasted trip: one dollar. In the demo, 1 test XLM stands for 1 US dollar. */
+export const REFUND = 1
 /** As written in the contract. Screens show `t.clinic`. */
 export const CLINIC_NAME = 'Demo health centre'
 
