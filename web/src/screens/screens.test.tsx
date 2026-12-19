@@ -1,155 +1,179 @@
 // @vitest-environment jsdom
+import { Keypair } from '@stellar/stellar-sdk'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import type { Actions, DemoData, Slip, Trip } from '../lib/demo'
-import { codeHash } from '../lib/trip'
-import type { Demo as DemoState } from '../lib/useDemo'
-import Agent from './Agent'
-import Demo from './Demo'
-import Funder from './Funder'
-import Health from './Health'
-import Home from './Home'
-import Parent from './Parent'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import App from '../App'
+import type { ChainEvent } from '../lib/history'
+import { type Center, checkCode, type Member, type ProgramState } from '../lib/registry'
+import * as chain from '../lib/trip'
+import type { CodeInfo } from '../lib/trip'
+import { keepAccount, seal } from '../lib/vault'
+import Family from './Family'
+import Register from './Register'
+import Space from './Space'
 
-afterEach(cleanup)
+vi.mock('../lib/accounts', () => ({ createFunded: async () => Keypair.random() }))
+vi.mock('../lib/trip', async (real) => ({ ...(await real<typeof chain>()), getProgram: vi.fn(), getCode: vi.fn(), trip: vi.fn(), eventReader: () => async () => [] }))
 
 const CODE = '7K3QX-9MZ4T'
-let hash = ''
-beforeAll(async () => {
-  hash = await codeHash(CODE)
-})
+const [donor, manager, clerk, agent, stranger] = Array.from({ length: 5 }, () => Keypair.random())
+const ok = () => Promise.resolve({ value: 1, txHash: 'abc' })
+const client = new Proxy({} as Record<string, ReturnType<typeof vi.fn>>, { get: (o, k: string) => (k === 'then' ? undefined : (o[k] ??= vi.fn(ok))) })
 
-const actions = (): Actions => ({
-  setOffered: vi.fn(), announce: vi.fn(), take: vi.fn(), markVaccinated: vi.fn(), markMissing: vi.fn(), pay: vi.fn(),
-  setCenterActive: vi.fn(), setAgentActive: vi.fn(), setDailyCap: vi.fn(),
-})
-const data = (over: Partial<DemoData> = {}): DemoData => ({
-  amount: 1, dailyCap: 20, offered: ['bcg', 'opv', 'mr', 'cholera'],
+const center = (over: Partial<Center> = {}): Center => ({
+  id: 1, name: 'Clinic A', town: 'Town', access: 'Active', offered: ['bcg', 'opv', 'mr', 'cholera'], kept: 1, broken: 2,
   stock: {
     bcg: { state: 'Available', since: Date.now() },
     opv: { state: 'Absent', since: Date.now() - 21 * 86_400_000 },
     mr: { state: 'Unconfirmed', since: 0 },
     cholera: { state: 'Available', since: Date.now() },
   },
-  funds: { balance: 90, reserved: 10 }, record: { kept: 1, broken: 2 }, centerActive: true, agentActive: true, trips: [], proofs: [],
   ...over,
 })
-const trip = (state: Trip['state']): Trip => ({ hash, vaccines: ['bcg', 'cholera'], children: 3, state, missing: [], at: 0, deadline: Date.now() + 1e6 })
-const slip = (state: Trip['state']): Slip => ({ code: CODE, trip: trip(state) })
+const member = (key: Keypair, role: Member['role'], over: Partial<Member> = {}): Member => ({ address: key.publicKey(), role, center: role === 'Agent' ? 0 : 1, name: role === 'Agent' ? 'Point A' : '', access: 'Active', ...over })
+const program = (over: Partial<ProgramState> = {}): ProgramState => ({
+  id: 7, name: 'Program', admin: donor.publicKey(), amount: 1, dailyCap: 20, funds: { balance: 49, reserved: 1, paid: 1 },
+  centers: [center()], members: [member(manager, 'Manager'), member(clerk, 'Clerk'), member(agent, 'Agent')], ...over,
+})
+const slip = (over: Partial<CodeInfo> = {}): CodeInfo => ({ center: 1, vaccines: ['bcg', 'cholera'], children: 3, state: 'Reserved', deadline: Date.now() + 1e6, ...over })
+
 const button = (name: RegExp | string) => screen.queryByRole('button', { name }) as HTMLButtonElement | null
+const press = (name: RegExp | string) => fireEvent.click(screen.getByRole('button', { name }))
 const tick = (name: RegExp | string) => fireEvent.click(screen.getByRole('checkbox', { name }))
-const show = (Screen: typeof Parent, over: Partial<DemoData> = {}, slips: Slip[] = [], busy = false) => {
-  const a = actions()
-  const { container } = render(<Screen data={data(over)} slips={slips} actions={a} busy={busy} />)
-  return { a, container }
+const type = (label: RegExp | string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
+const enter = (me: Keypair, state = program(), events: ChainEvent[] = []) =>
+  render(<Space state={state} events={events} me={me} trial={false} refresh={async () => {}} onOut={vi.fn()} onForget={vi.fn()} />)
+const openSlip = async (info: CodeInfo) => {
+  vi.mocked(chain.getCode).mockResolvedValue(info)
+  type(/code on the slip/i, '7k3qx 9mz4t')
+  press('Open the slip')
+  await waitFor(() => expect(chain.getCode).toHaveBeenCalled())
 }
 
-it('Home asks who you are first', () => {
-  const start = vi.fn()
-  render(<Home onStart={start} />)
-  expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual([
-    expect.stringMatching(/^Caregiver/), expect.stringMatching(/^Clinic clerk/), expect.stringMatching(/^Mobile money agent/), expect.stringMatching(/^Donor/),
-  ])
-  fireEvent.click(button(/^Mobile money agent/)!)
-  expect(start).toHaveBeenCalledWith('agent')
+beforeEach(() => {
+  localStorage.clear()
+  sessionStorage.clear()
+  location.hash = ''
+  vi.stubGlobal('scrollTo', vi.fn())
+  vi.stubGlobal('matchMedia', () => ({ matches: true }))
+  vi.mocked(chain.trip).mockResolvedValue(client as unknown as chain.TripClient)
+  vi.mocked(chain.getProgram).mockResolvedValue(program())
+  for (const key of Object.keys(client)) client[key].mockClear()
+})
+afterEach(() => {
+  cleanup()
+  vi.clearAllMocks()
 })
 
-describe('Parent', () => {
-  it('takes one slip for the whole family, for what is there', () => {
-    const { a } = show(Parent)
-    fireEvent.click(button('One child more')!)
-    fireEvent.click(button('One child more')!)
-    fireEvent.change(screen.getByLabelText('Child 3: next appointment'), { target: { value: 'cholera' } })
-    expect(screen.getByText('Missing for 21 days')).toBeTruthy()
-    expect(screen.getByText(/covers only the vaccines/)).toBeTruthy()
-    fireEvent.click(button('Take my slip')!)
-    expect(a.take).toHaveBeenCalledWith(['bcg', 'cholera'], 3)
+describe('each key opens one space', () => {
+  const marks = { Funder: 'Where the money goes', Manager: 'Vaccines given in my area', Clerk: 'Today’s vaccines', Agent: 'Pay back a wasted trip' }
+  it.each([
+    [donor, [marks.Funder]],
+    [manager, [marks.Manager, marks.Clerk]],
+    [clerk, [marks.Clerk]],
+    [agent, [marks.Agent]],
+  ])('shows nothing of the others', (me, seen) => {
+    enter(me)
+    for (const mark of Object.values(marks)) expect(Boolean(screen.queryByText(mark)), mark).toBe(seen.includes(mark))
   })
-  it('stops at five children and at one', () => {
-    show(Parent)
-    expect(button('One child fewer')!.disabled).toBe(true)
-    for (let i = 0; i < 4; i++) fireEvent.click(button('One child more')!)
-    expect(button('One child more')!.disabled).toBe(true)
-    expect(screen.getAllByRole('combobox')).toHaveLength(5)
-  })
-  it('offers no slip when nothing is confirmed', () => {
-    show(Parent)
-    fireEvent.change(screen.getByLabelText(/Child 1/), { target: { value: 'm9' } })
-    expect(button('Take my slip')).toBeNull()
-    expect(screen.getByText(/Do not pay for transport yet/)).toBeTruthy()
-  })
-  it('says when a vaccine is not given in the area', () => {
-    show(Parent)
-    fireEvent.change(screen.getByLabelText(/Child 1/), { target: { value: 'm6' } })
-    expect(screen.getByText('Not given in this area')).toBeTruthy()
-  })
-  it('keeps one slip at a time, then allows the next', () => {
-    show(Parent, {}, [slip('Reserved')])
-    expect(screen.getByText(CODE)).toBeTruthy()
-    expect(button('Take my slip')).toBeNull()
+  it('keeps people outside until they are approved', () => {
+    enter(clerk, program({ members: [member(clerk, 'Clerk', { access: 'Pending' })] }))
+    expect(screen.getByText('Your request is waiting')).toBeTruthy()
+    expect(screen.getByText(/Your clinic’s manager has to approve/)).toBeTruthy()
+    expect(screen.getByText(checkCode(clerk.publicKey()))).toBeTruthy()
+    expect(screen.queryByText(marks.Clerk)).toBeNull()
     cleanup()
-    show(Parent, {}, [slip('Vaccinated')])
-    expect(button('Take my slip')).toBeTruthy()
+    enter(manager, program({ centers: [center({ access: 'Pending' })] }))
+    expect(screen.getByText(/The donor has to approve/)).toBeTruthy()
   })
-  it('gives nothing at a suspended clinic, nor twice in a row', () => {
-    show(Parent, { centerActive: false })
-    expect(button('Take my slip')).toBeNull()
+  it('shows nothing to strangers and suspended people', () => {
+    enter(stranger)
+    expect(screen.getByText('No access to this program')).toBeTruthy()
     cleanup()
-    show(Parent, {}, [], true)
-    expect(button('Take my slip')!.disabled).toBe(true)
+    enter(agent, program({ members: [member(agent, 'Agent', { access: 'Suspended' })] }))
+    expect(screen.getByText('Your access is suspended')).toBeTruthy()
+    expect(screen.queryByText(marks.Agent)).toBeNull()
   })
 })
 
-describe('Health', () => {
-  it('announces the whole day at once, keeping yesterday’s stockout', () => {
-    const { a } = show(Health)
+describe('Donor', () => {
+  it('compares a check code before approving a clinic or an agent', async () => {
+    const state = program({
+      centers: [center({ access: 'Pending', name: 'Clinic B' })],
+      members: [member(manager, 'Manager'), member(agent, 'Agent', { access: 'Pending' }), member(clerk, 'Clerk', { access: 'Pending' })],
+    })
+    enter(donor, state)
+    expect(screen.getByText(checkCode(manager.publicKey()))).toBeTruthy()
+    // Clerks are the manager's business.
+    expect(screen.queryByText(checkCode(clerk.publicKey()))).toBeNull()
+    press('Approve Clinic B')
+    await waitFor(() => expect(client.setCenter).toHaveBeenCalledWith(7, 1, true))
+    await waitFor(() => expect(button('Refuse Point A')!.disabled).toBe(false))
+    press('Refuse Point A')
+    await waitFor(() => expect(client.setMember).toHaveBeenCalledWith(7, agent.publicKey(), false))
+  })
+  it('warns that a new manager replaces the current one', () => {
+    enter(donor, program({ members: [member(manager, 'Manager'), member(stranger, 'Manager', { access: 'Pending' })] }))
+    expect(screen.getByText(/will replace the current manager/)).toBeTruthy()
+  })
+  it('sees money, stockouts and broken promises, and suspends a clinic', async () => {
+    const { container } = enter(donor)
+    for (const text of ['$49.00', '$1.00', '1 of 3', 'Oral polio', 'Missing for 21 days', 'More than half', '1 clerk approved']) expect(container.textContent).toContain(text)
+    press('Suspend Clinic A')
+    await waitFor(() => expect(client.setCenter).toHaveBeenCalledWith(7, 1, false))
+  })
+  it('adds a clinic', async () => {
+    enter(donor)
+    type('Name of the clinic', ' Clinic C ')
+    type('Town or health zone', 'Uvira')
+    press('Add this clinic')
+    await waitFor(() => expect(client.addCenter).toHaveBeenCalledWith(7, 'Clinic C', 'Uvira'))
+  })
+})
+
+describe('Clinic', () => {
+  it('announces the whole day at once, keeping yesterday’s stockout', async () => {
+    enter(clerk)
     tick('Measles and rubella is there')
-    fireEvent.click(button('Announce today’s vaccines')!)
-    expect(a.announce).toHaveBeenCalledWith(['bcg', 'cholera'], ['opv', 'mr'])
+    press('Announce today’s vaccines')
+    await waitFor(() => expect(client.announce).toHaveBeenCalledWith(7, ['bcg', 'cholera'], ['opv', 'mr']))
   })
-  it('opens a slip typed by hand and settles the family', async () => {
-    const { a, container } = show(Health, { trips: [trip('Reserved')] })
-    expect(container.textContent).toContain('Expected: 1 family, 3 children')
-    fireEvent.change(screen.getByLabelText(/code on the slip/i), { target: { value: '7k3qx 9mz4t' } })
-    fireEvent.click(button('Open the slip')!)
-    fireEvent.click(await screen.findByRole('button', { name: 'Everyone vaccinated' }))
-    expect(a.markVaccinated).toHaveBeenCalledWith(CODE)
-  })
-  it('names the missing vaccine before opening a refund', async () => {
-    const { a } = show(Health, { trips: [trip('Reserved')] }, [slip('Reserved')])
-    fireEvent.click(button(`Use ${CODE}`)!)
-    await screen.findByRole('button', { name: 'Everyone vaccinated' })
+  it('settles a family, or names the missing vaccine', async () => {
+    enter(clerk)
+    await openSlip(slip())
+    expect(await screen.findByText('3 children')).toBeTruthy()
     expect(button('Open the refund')!.disabled).toBe(true)
     tick('BCG is missing')
     expect(button('Everyone vaccinated')!.disabled).toBe(true)
-    fireEvent.click(button('Open the refund')!)
-    expect(a.markMissing).toHaveBeenCalledWith(CODE, ['bcg'])
+    press('Open the refund')
+    await waitFor(() => expect(client.markWastedTrip).toHaveBeenCalledWith(7, CODE, ['bcg']))
   })
-  it('explains a mistyped, unknown or settled code', async () => {
-    show(Health, { trips: [trip('Paid')] })
-    const type = (value: string) => {
-      fireEvent.change(screen.getByLabelText(/code on the slip/i), { target: { value } })
-      fireEvent.click(button('Open the slip')!)
-    }
-    type('7K3')
-    expect((await screen.findByRole('alert')).textContent).toBe('This code is not valid. Check the 10 characters.')
-    type('00000-00000')
-    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('We could not find this code or program.'))
-    type(CODE)
+  it('refuses the slip of another clinic, and explains a settled or mistyped one', async () => {
+    enter(clerk)
+    await openSlip(slip({ center: 2 }))
+    expect(await screen.findByText('This slip is for another clinic.')).toBeTruthy()
+    await openSlip(slip({ state: 'Paid' }))
     expect(await screen.findByText('This slip was already paid back.')).toBeTruthy()
+    type(/code on the slip/i, '7K3')
+    press('Open the slip')
+    expect((await screen.findByRole('alert')).textContent).toBe('This code is not valid. Check the 10 characters.')
   })
-  it('lets the clinic choose and add the vaccines of its area', () => {
-    const { a } = show(Health)
+  it('lets the manager approve clerks', async () => {
+    enter(manager, program({ members: [member(manager, 'Manager'), member(clerk, 'Clerk', { access: 'Pending' })] }))
+    press(`Approve Clinic clerk ${checkCode(clerk.publicKey())}`)
+    await waitFor(() => expect(client.setMember).toHaveBeenCalledWith(7, clerk.publicKey(), true))
+  })
+  it('lets the manager choose and add the vaccines of the area', async () => {
+    enter(manager)
     tick('Malaria')
     tick('Oral polio')
-    fireEvent.change(screen.getByLabelText('Add another vaccine'), { target: { value: 'Typhoïde' } })
-    fireEvent.click(button('Add')!)
-    expect(screen.getByRole('checkbox', { name: 'Typhoide' })).toBeTruthy()
-    fireEvent.click(button('Save my list')!)
-    expect(a.setOffered).toHaveBeenCalledWith(['bcg', 'mr', 'cholera', 'malaria', 'typhoide'])
+    type('Add another vaccine', 'Typhoïde')
+    press('Add')
+    press('Save my list')
+    await waitFor(() => expect(client.setOffered).toHaveBeenCalledWith(7, ['bcg', 'mr', 'cholera', 'malaria', 'typhoide']))
   })
-  it('cannot announce while suspended', () => {
-    show(Health, { centerActive: false })
+  it('promises nothing new while suspended', () => {
+    enter(clerk, program({ centers: [center({ access: 'Suspended' })] }))
     expect(button('Announce today’s vaccines')!.disabled).toBe(true)
     expect(screen.getByText(/suspended this clinic/)).toBeTruthy()
   })
@@ -157,65 +181,116 @@ describe('Health', () => {
 
 describe('Agent', () => {
   it('pays only a slip whose refund is open', async () => {
-    const { a } = show(Agent, { trips: [trip('Claimable')] }, [slip('Claimable')])
-    fireEvent.click(button(`Use ${CODE}`)!)
-    fireEvent.click(await screen.findByRole('button', { name: 'Pay transport' }))
-    expect(screen.getByText(/^Give \$1\.00 to the family/)).toBeTruthy()
-    expect(a.pay).toHaveBeenCalledWith(CODE)
-    cleanup()
-    show(Agent, { trips: [trip('Reserved')] })
-    fireEvent.change(screen.getByLabelText(/code on the slip/i), { target: { value: CODE } })
-    fireEvent.click(button('Open the slip')!)
+    enter(agent)
+    await openSlip(slip())
     expect(await screen.findByText(/has not opened the refund/)).toBeTruthy()
     expect(button('Pay transport')).toBeNull()
+    await openSlip(slip({ state: 'Claimable' }))
+    expect(await screen.findByText(/^Give \$1\.00 to the family/)).toBeTruthy()
+    press('Pay transport')
+    await waitFor(() => expect(client.redeem).toHaveBeenCalledWith(7, CODE))
   })
 })
 
-describe('Funder', () => {
-  it('sees money, stockouts and kept promises', () => {
-    const { container } = show(Funder)
-    for (const text of ['$90.00', '$10.00', '1 of 3', 'Oral polio', 'Missing for 21 days', 'More than half']) expect(container.textContent).toContain(text)
+describe('Family', () => {
+  it('chooses an approved clinic, then takes one slip for everyone', async () => {
+    render(<Family state={program({ centers: [center(), center({ id: 2, name: 'Clinic B', access: 'Pending' })] })} />)
+    expect(button(/Clinic B/)).toBeNull()
+    press(/Clinic A/)
+    press('One child more')
+    press('One child more')
+    type('Child 3: next appointment', 'cholera')
+    expect(screen.getByText(/covers only the vaccines/)).toBeTruthy()
+    vi.mocked(chain.getCode).mockResolvedValue(slip())
+    press('Take my slip')
+    await waitFor(() => expect(client.takeCode).toHaveBeenCalledWith(7, 1, ['bcg', 'cholera'], 3, expect.stringMatching(/^.{5}-.{5}$/)))
+    expect(await screen.findByText('Your slip')).toBeTruthy()
+    expect(button('Take my slip')).toBeNull()
   })
-  it('suspends, restores and limits', () => {
-    const { a } = show(Funder, { agentActive: false, record: { kept: 1, broken: 1 } })
-    expect(screen.queryByText(/More than half/)).toBeNull()
-    fireEvent.click(button('Suspend demo health centre')!)
-    expect(a.setCenterActive).toHaveBeenCalledWith(false)
-    fireEvent.click(button('Approve mobile money agent again')!)
-    expect(a.setAgentActive).toHaveBeenCalledWith(true)
-    expect(button('Change the limit')!.disabled).toBe(true)
-    fireEvent.change(screen.getByLabelText('Slips per clinic and per day'), { target: { value: '5' } })
-    fireEvent.click(button('Change the limit')!)
-    expect(a.setDailyCap).toHaveBeenCalledWith(5)
+  it('stops at five children and at one', () => {
+    render(<Family state={program()} />)
+    press(/Clinic A/)
+    expect(button('One child fewer')!.disabled).toBe(true)
+    for (let i = 0; i < 4; i++) press('One child more')
+    expect(button('One child more')!.disabled).toBe(true)
+  })
+  it('offers no slip when nothing is confirmed', () => {
+    render(<Family state={program()} />)
+    press(/Clinic A/)
+    type(/Child 1/, 'm9')
+    expect(button('Take my slip')).toBeNull()
+    expect(screen.getByText(/Do not pay for transport yet/)).toBeTruthy()
   })
 })
 
-describe('Demo', () => {
-  const demo = (over: Partial<DemoState>): DemoState => ({
-    phase: 'ready', checking: false, program: 12, role: 'parent', roles: ['parent', 'center', 'agent', 'funder'],
-    data: data({ stock: {} }), slips: [], actions: actions(), start: vi.fn(), play: vi.fn(), invite: () => 'https://x/#join=1', leave: vi.fn(), ...over,
+describe('Register', () => {
+  const show = (state?: ProgramState) => {
+    const done = vi.fn()
+    render(<Register state={state} onProgram={vi.fn()} onDone={done} onBack={vi.fn()} />)
+    return done
+  }
+  const pins = (a: string, b = a) => {
+    type('Choose a 6-digit PIN', a)
+    type('Type it again', b)
+  }
+  it('asks a clerk to choose an approved clinic and a safe PIN', async () => {
+    const done = show(program({ centers: [center(), center({ id: 2, name: 'Clinic B', access: 'Pending' })] }))
+    fireEvent.click(screen.getByRole('radio', { name: /^Clinic clerk/ }))
+    expect(screen.queryByRole('option', { name: /Clinic B/ })).toBeNull()
+    expect(screen.queryByRole('option', { name: /not on the list/ })).toBeNull()
+    pins('480213')
+    expect(button('Send my request')!.disabled).toBe(true)
+    type('Your clinic', '1')
+    pins('123456')
+    expect(button('Send my request')!.disabled).toBe(true)
+    pins('480213', '480214')
+    expect(screen.getByText('The two PINs are not the same.')).toBeTruthy()
+    pins('480213')
+    press('Send my request')
+    await waitFor(() => expect(client.joinCenter).toHaveBeenCalledWith(7, 1, 'Clerk'), { timeout: 5000 })
+    await waitFor(() => expect(done).toHaveBeenCalled())
+    const saved = localStorage.getItem('chanjosure-accounts')!
+    expect(saved).toContain('"role":"Clerk"')
+    expect(saved).not.toContain(done.mock.calls[0][1].secret())
   })
-  it('says whose turn it is and leads there', () => {
-    const d = demo({})
-    render(<Demo demo={d} />)
-    expect(screen.getByText('Next: Clinic clerk')).toBeTruthy()
-    fireEvent.click(button('Continue as clinic clerk')!)
-    expect(d.play).toHaveBeenCalledWith('center')
+  it('lets a manager bring a new clinic', async () => {
+    show(program())
+    fireEvent.click(screen.getByRole('radio', { name: /^Clinic manager/ }))
+    type('Your clinic', 'new')
+    type('Name of the clinic', 'Clinic N')
+    type('Town or health zone', 'Uvira')
+    pins('480213')
+    press('Send my request')
+    await waitFor(() => expect(client.registerCenter).toHaveBeenCalledWith(7, 'Clinic N', 'Uvira'), { timeout: 5000 })
   })
-  it('keeps an invited phone in its own role', () => {
-    render(<Demo demo={demo({ roles: ['parent'] })} />)
-    expect(button(/Continue as/)).toBeNull()
-    expect(button(/Send the link/)).toBeNull()
-    expect(screen.getByText('The clerk has to announce today’s vaccines.')).toBeTruthy()
-    expect(screen.getByText(/Linked to demo 12/)).toBeTruthy()
+  it('asks for a program when none is known', () => {
+    show()
+    fireEvent.click(screen.getByRole('radio', { name: /^Mobile money agent/ }))
+    expect(screen.getByText('Which program?')).toBeTruthy()
+    expect(button('Send my request')).toBeNull()
   })
-  it('copies an invitation when the phone cannot share', async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined)
-    vi.stubGlobal('navigator', { clipboard: { writeText } })
-    render(<Demo demo={demo({})} />)
-    fireEvent.click(button('Send the link to the clinic clerk')!)
-    expect(await screen.findByText(/Link copied/)).toBeTruthy()
-    expect(writeText.mock.calls[0][0]).toContain('https://x/#join=1')
-    vi.unstubAllGlobals()
+})
+
+describe('App', () => {
+  it('has two doors, and no way into a role without an account', () => {
+    render(<App />)
+    expect(button(/^I am a caregiver/)).toBeTruthy()
+    press(/^Log in/)
+    expect(screen.getByText('No account on this phone yet.')).toBeTruthy()
+    expect(screen.queryByLabelText('Your 6-digit PIN')).toBeNull()
+  })
+  it('opens an account with its PIN, and only that account', async () => {
+    keepAccount({ address: agent.publicKey(), program: 7, programName: 'Program', role: 'Agent', box: await seal(agent.secret(), '480213', 1000) })
+    render(<App />)
+    press(/^Log in/)
+    type('Your 6-digit PIN', '480214')
+    press('Log in')
+    expect((await screen.findByRole('alert')).textContent).toBe('Wrong PIN. Try again.')
+    type('Your 6-digit PIN', '480213')
+    press('Log in')
+    expect(await screen.findByText('Pay back a wasted trip')).toBeTruthy()
+    expect(screen.queryByText('Where the money goes')).toBeNull()
+    press('Log out')
+    expect(button(/^I am a caregiver/)).toBeTruthy()
   })
 })

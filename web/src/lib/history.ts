@@ -1,0 +1,61 @@
+import type { Label } from '../i18n'
+import type { Access, MemberRole } from './registry'
+
+const DAY = 86_400_000
+const STROOPS = 10_000_000
+
+/** One public event of the contract. */
+export interface ChainEvent {
+  name: string
+  /** The clinic or the key it is about. */
+  subject?: string | number
+  value: Record<string, unknown>
+  /** Milliseconds since 1970. */
+  at: number
+  txHash: string
+}
+export interface Line {
+  label: Label
+  center?: number
+  /** The key that signed, so a clinic can trace its own team. */
+  by?: string
+  txHash: string
+  at: number
+}
+
+/** Public events, as one sentence per transaction. */
+export function history(events: ChainEvent[]): Line[] {
+  const lines: Line[] = []
+  for (const { name, subject, value, at, txHash } of events) {
+    const last = lines.at(-1)
+    const center = typeof subject === 'number' ? subject : undefined
+    const tell = (label: Label, by = value.by as string | undefined) => void lines.push({ label, center, by, txHash, at })
+    if (name === 'stock') {
+      const list = value.available ? 1 : 2
+      // One announcement can name many vaccines. It stays one line.
+      if (last?.txHash !== txHash) tell(['announced', [], []])
+      const { label } = lines.at(-1)!
+      if (label[0] === 'announced') label[list].push(value.vaccine as string)
+    } else if (last?.txHash === txHash) continue
+    else if (name === 'opened') tell(['program'])
+    else if (name === 'center') tell(['center', value.name as string, value.access as Access])
+    else if (name === 'member') {
+      lines.push({ label: ['member', value.role as MemberRole, value.access as Access], center: Number(value.center) || undefined, by: subject as string, txHash, at })
+    } else if (name === 'cap') tell(['cap', Number(value.daily_cap)])
+    else if (name === 'funded') tell(['filled', Number(value.amount) / STROOPS])
+    else if (name === 'offered') tell(['offered', (value.vaccines as string[]).length])
+    else if (name === 'taken') tell(['taken', Number(value.children), value.vaccines as string[]])
+    else if (name === 'kept') tell(['vaccinated'])
+    else if (name === 'wasted') tell(['noVaccine', value.missing as string[]])
+    else if (name === 'paid') tell(['paid', Number(value.amount) / STROOPS], subject as string)
+    else if (name === 'expired') tell(['expired'])
+  }
+  return lines
+}
+
+/** Families holding a slip for this clinic that can still come today. */
+export function expected(events: ChainEvent[], center: number, now: number): { trips: number; children: number } {
+  const settled = new Set(events.filter((e) => e.name === 'kept' || e.name === 'wasted').map((e) => e.value.code_hash))
+  const coming = events.filter((e) => e.name === 'taken' && e.subject === center && now < e.at + DAY && !settled.has(e.value.code_hash))
+  return { trips: coming.length, children: coming.reduce((n, e) => n + Number(e.value.children), 0) }
+}

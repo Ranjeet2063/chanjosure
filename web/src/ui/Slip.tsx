@@ -1,10 +1,14 @@
 import { useTexts, vaccineName } from '../i18n'
-import type { Slip as SlipData } from '../lib/demo'
+import type { CodeInfo } from '../lib/trip'
 
-type Shown = Pick<SlipData['trip'], 'state' | 'vaccines' | 'children'>
+interface Props {
+  code?: string
+  clinic: string
+  trip: Pick<CodeInfo, 'state' | 'vaccines' | 'children'>
+}
 
 /** The guarantee as the family carries it: a code on paper. */
-export default function Slip({ slip: { code, trip } }: { slip: { code?: string; trip: Shown } }) {
+export default function Slip({ code, clinic, trip }: Props) {
   const t = useTexts()
   const stamp = t.slip.stamps[trip.state]
   return (
@@ -13,7 +17,7 @@ export default function Slip({ slip: { code, trip } }: { slip: { code?: string; 
         <p className="leading-snug">
           <span className="font-bold">{t.slip.children(trip.children)}</span>
           <br />
-          {t.clinic}
+          {clinic}
         </p>
         {stamp && (
           <span key={trip.state} className="stamp shrink-0">

@@ -1,4 +1,4 @@
-use soroban_sdk::{contracterror, contracttype, Address, String, Symbol, Vec};
+use soroban_sdk::{contracterror, contracttype, Address, Map, String, Symbol, Vec};
 
 #[contracterror]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, PartialOrd, Ord)]
@@ -16,8 +16,11 @@ pub enum Error {
     NotExpired = 10,
     /// The clinic does not give this vaccine.
     NotOffered = 11,
-    /// Wrong number of children, or a list of vaccines that makes no sense.
+    /// A number of children, a list or a name that makes no sense.
     InvalidRequest = 12,
+    /// One key holds one role in a program.
+    AlreadyMember = 13,
+    RegistryFull = 14,
 }
 
 /// What a caregiver sees for one vaccine at one clinic.
@@ -35,6 +38,7 @@ pub enum Stock {
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Program {
+    pub name: String,
     pub admin: Address,
     pub token: Address,
     /// Fixed refund for one wasted trip.
@@ -43,12 +47,80 @@ pub struct Program {
     pub daily_cap: u32,
 }
 
+/// Where a clinic or a member stands in a program.
+#[contracttype]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Access {
+    /// Asked to join. Can do nothing yet.
+    Pending,
+    Active,
+    Suspended,
+    /// Only seen in events: a refused request is erased.
+    Refused,
+}
+
+#[contracttype]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Role {
+    /// Runs a clinic: approves its clerks and lists its vaccines.
+    Manager,
+    /// Announces vaccines and settles codes for one clinic.
+    Clerk,
+    /// A pay point, such as a mobile money agent.
+    Agent,
+}
+
+/// One key, one role. Never a person's name.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Member {
+    pub role: Role,
+    /// 0 for a pay point.
+    pub center: u32,
+    /// Public name of a pay point, empty for others.
+    pub name: String,
+    pub access: Access,
+}
+
 /// A clinic. Suspended, it makes no new promise but settles the ones it made.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Center {
     pub name: String,
-    pub active: bool,
+    pub town: String,
+    pub access: Access,
+    /// The vaccines given in its area.
+    pub offered: Vec<Symbol>,
+    /// Last announcement for each vaccine, kept even when it is no longer offered.
+    pub announced: Map<Symbol, Announcement>,
+    /// Trips where every promised vaccine was there.
+    pub kept: u32,
+    /// Trips where one was missing.
+    pub broken: u32,
+}
+
+/// A clinic as everyone sees it now.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CenterView {
+    pub id: u32,
+    pub name: String,
+    pub town: String,
+    pub access: Access,
+    pub offered: Vec<Symbol>,
+    pub stock: Map<Symbol, StockView>,
+    pub kept: u32,
+    pub broken: u32,
+}
+
+/// Everything public about a program, in one call.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Overview {
+    pub program: Program,
+    pub funds: Funds,
+    pub centers: Vec<CenterView>,
+    pub members: Map<Address, Member>,
 }
 
 #[contracttype]
@@ -74,6 +146,8 @@ pub struct Funds {
     pub balance: i128,
     /// Part of the balance already promised to codes in progress.
     pub reserved: i128,
+    /// Trips paid back so far.
+    pub paid: u32,
 }
 
 #[contracttype]
@@ -94,17 +168,9 @@ pub enum CodeState {
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Code {
-    pub center: Address,
+    pub center: u32,
     pub vaccines: Vec<Symbol>,
     pub children: u32,
     pub state: CodeState,
     pub deadline: u64,
-}
-
-/// How many of a clinic's announcements held when a caregiver came.
-#[contracttype]
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct Record {
-    pub kept: u32,
-    pub broken: u32,
 }

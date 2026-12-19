@@ -1,33 +1,39 @@
 use soroban_sdk::{contractevent, Address, BytesN, String, Symbol, Vec};
 
+use crate::types::{Access, Role};
+
 #[contractevent(topics = ["opened"])]
 pub struct Opened {
     #[topic]
     pub program: u32,
     #[topic]
     pub admin: Address,
+    pub name: String,
     pub amount: i128,
     pub daily_cap: u32,
 }
 
-/// A clinic or pay point was approved, suspended or restored by the donor.
+/// A clinic asked to join, or the donor decided on it.
 #[contractevent(topics = ["center"])]
 pub struct CenterChanged {
     #[topic]
     pub program: u32,
     #[topic]
-    pub center: Address,
+    pub center: u32,
     pub name: String,
-    pub active: bool,
+    pub access: Access,
 }
 
-#[contractevent(topics = ["agent"])]
-pub struct AgentChanged {
+/// A person asked for a role, or someone decided on it.
+#[contractevent(topics = ["member"])]
+pub struct MemberChanged {
     #[topic]
     pub program: u32,
     #[topic]
-    pub agent: Address,
-    pub active: bool,
+    pub member: Address,
+    pub role: Role,
+    pub center: u32,
+    pub access: Access,
 }
 
 #[contractevent(topics = ["cap"])]
@@ -52,7 +58,7 @@ pub struct OfferedChanged {
     #[topic]
     pub program: u32,
     #[topic]
-    pub center: Address,
+    pub center: u32,
     pub vaccines: Vec<Symbol>,
 }
 
@@ -62,7 +68,9 @@ pub struct StockChanged {
     #[topic]
     pub program: u32,
     #[topic]
-    pub center: Address,
+    pub center: u32,
+    /// Who said it, so a clinic can trace its own team.
+    pub by: Address,
     pub vaccine: Symbol,
     pub available: bool,
 }
@@ -72,7 +80,7 @@ pub struct Taken {
     #[topic]
     pub program: u32,
     #[topic]
-    pub center: Address,
+    pub center: u32,
     pub code_hash: BytesN<32>,
     pub vaccines: Vec<Symbol>,
     pub children: u32,
@@ -83,7 +91,8 @@ pub struct Kept {
     #[topic]
     pub program: u32,
     #[topic]
-    pub center: Address,
+    pub center: u32,
+    pub by: Address,
     pub code_hash: BytesN<32>,
 }
 
@@ -92,7 +101,8 @@ pub struct Wasted {
     #[topic]
     pub program: u32,
     #[topic]
-    pub center: Address,
+    pub center: u32,
+    pub by: Address,
     pub code_hash: BytesN<32>,
     pub missing: Vec<Symbol>,
 }

@@ -1,14 +1,13 @@
 import { useEffect, useState } from 'react'
 import { useTexts } from '../i18n'
-import type { Role } from '../lib/accounts'
-import { ROLES, type Trip } from '../lib/demo'
-import { errorMessage } from '../lib/errors'
+import type { CodeState } from '../lib/trip'
 import Slip from '../ui/Slip'
 
 /** One wasted trip, told by the slip itself. */
-const STORY: Trip['state'][] = ['Reserved', 'Claimable', 'Paid']
+const STORY: CodeState[] = ['Reserved', 'Claimable', 'Paid']
 
 function StorySlip() {
+  const t = useTexts()
   const [at, setAt] = useState(0)
   useEffect(() => {
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -19,12 +18,28 @@ function StorySlip() {
     const timer = setTimeout(() => setAt(at + 1), 1800)
     return () => clearTimeout(timer)
   }, [at])
-  return <Slip slip={{ code: '7K3QX-9MZ4T', trip: { vaccines: ['bcg'], children: 2, state: STORY[at] } }} />
+  return <Slip code="7K3QX-9MZ4T" clinic={t.funder.trialClinic} trip={{ vaccines: ['bcg'], children: 2, state: STORY[at] }} />
 }
 
-export default function Home({ onStart, error }: { onStart(role: Role): void; error?: unknown }) {
-  const texts = useTexts()
-  const t = texts.home
+function Door({ name, note, onOpen }: { name: string; note: string; onOpen(): void }) {
+  return (
+    <li>
+      <button type="button" onClick={onOpen} className="w-full rounded-md bg-white px-5 py-5 text-left text-navy hover:bg-card">
+        <span className="block text-2xl leading-tight font-bold">{name}</span>
+        <span className="mt-1 block">{note}</span>
+      </button>
+    </li>
+  )
+}
+
+interface Props {
+  onFamily(): void
+  onLogin(): void
+  onTrial(): void
+}
+
+export default function Home({ onFamily, onLogin, onTrial }: Props) {
+  const t = useTexts().home
   return (
     <main>
       <div className="bg-box text-white">
@@ -34,24 +49,16 @@ export default function Home({ onStart, error }: { onStart(role: Role): void; er
             <p className="mt-4 max-w-[34rem] text-xl leading-relaxed">{t.promise}</p>
           </div>
           <div>
-            <h2 className="text-2xl font-bold">{t.who}</h2>
-            {Boolean(error) && (
-              <p role="alert" className="mt-3 rounded-md bg-white px-4 py-3 font-semibold text-gone">
-                {errorMessage(error, texts)}
-              </p>
-            )}
-            <ul className="mt-4 grid gap-2.5">
-              {ROLES.map((role) => (
-                <li key={role}>
-                  <button type="button" onClick={() => onStart(role)} className="min-h-18 w-full rounded-md bg-white px-5 py-3 text-left text-navy hover:bg-card">
-                    <span className="block text-xl leading-tight font-bold">{texts.roles[role].name}</span>
-                    <span className="block">{texts.roles[role].duty}</span>
-                  </button>
-                </li>
-              ))}
+            <ul className="grid gap-3">
+              <Door name={t.family} note={t.familyNote} onOpen={onFamily} />
+              <Door name={t.login} note={t.loginNote} onOpen={onLogin} />
             </ul>
-            <p className="mt-4 max-w-prose">{t.whoNote}</p>
-            <p className="mt-2 max-w-prose">{t.startNote}</p>
+            <p className="mt-5">
+              {t.discover}{' '}
+              <button type="button" onClick={onTrial} className="min-h-11 font-bold underline underline-offset-4">
+                {t.trial}
+              </button>
+            </p>
           </div>
         </div>
       </div>

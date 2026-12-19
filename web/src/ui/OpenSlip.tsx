@@ -1,42 +1,47 @@
 import { type ReactNode, useId, useState } from 'react'
 import { useTexts } from '../i18n'
 import { formatCode } from '../lib/code'
-import type { ScreenProps, Trip } from '../lib/demo'
-import { errorMessage } from '../lib/errors'
-import type { CodeState } from '../lib/trip'
-import { codeHash } from '../lib/trip'
+import type { Center } from '../lib/registry'
+import { type CodeInfo, type CodeState, getCode } from '../lib/trip'
+import Alert from './Alert'
 import Slip from './Slip'
 
-interface Props extends Pick<ScreenProps, 'data' | 'slips'> {
+interface Props {
+  program: number
+  centers: Center[]
+  /** The clinic whose slips this desk can settle. Any clinic for a pay point. */
+  only?: number
   /** The only state this desk can settle. */
   ready: CodeState
-  children(code: string, trip: Trip): ReactNode
+  /** `done` reads the slip again once something was recorded. */
+  children(code: string, trip: CodeInfo, done: () => void): ReactNode
 }
 
 /** A desk types the code read on paper and sees what the slip promises. */
-export default function OpenSlip({ data, slips, ready, children }: Props) {
+export default function OpenSlip({ program, centers, only, ready, children }: Props) {
   const t = useTexts()
   const id = useId()
   const [input, setInput] = useState('')
-  const [opened, setOpened] = useState<{ code: string; hash: string }>()
+  const [opened, setOpened] = useState<{ code: string; trip: CodeInfo }>()
+  const [reading, setReading] = useState(false)
   const [error, setError] = useState<unknown>()
 
   const open = async (typed: string) => {
-    setOpened(undefined)
     setError(undefined)
+    setReading(true)
     try {
       const code = formatCode(typed)
-      const hash = await codeHash(code)
-      if (!data.trips.some((trip) => trip.hash === hash)) throw new Error('Error(Contract, #1)')
-      setOpened({ code, hash })
+      setOpened({ code, trip: await getCode(program, code) })
     } catch (e) {
+      setOpened(undefined)
       setError(e)
+    } finally {
+      setReading(false)
     }
   }
 
-  const trip = opened && data.trips.find((one) => one.hash === opened.hash)
-  // A one-phone demo can hand over its own slips.
-  const offered = slips.filter((s) => s.trip.state === ready && s.trip.hash !== opened?.hash)
+  const clinic = centers.find((c) => c.id === opened?.trip.center)
+  const elsewhere = only !== undefined && opened && opened.trip.center !== only
   return (
     <div>
       <form
@@ -48,7 +53,7 @@ export default function OpenSlip({ data, slips, ready, children }: Props) {
         <label htmlFor={id} className="font-bold">
           {t.form.label}
         </label>
-        <div className="mt-1 flex max-w-md flex-wrap gap-3">
+        <div className="mt-1 mb-3 flex max-w-md flex-wrap gap-3">
           <input
             id={id}
             value={input}
@@ -59,41 +64,20 @@ export default function OpenSlip({ data, slips, ready, children }: Props) {
             aria-invalid={Boolean(error)}
             className="h-13 min-w-0 flex-[1_1_13rem] rounded-md border-2 border-slate px-3 font-code text-2xl uppercase"
           />
-          <button type="submit" className="btn">
+          <button type="submit" className="btn" disabled={reading}>
             {t.form.open}
           </button>
         </div>
       </form>
-      {Boolean(error) && (
-        <p role="alert" className="mt-2 font-semibold text-gone">
-          {errorMessage(error, t)}
-        </p>
-      )}
-      {offered.length > 0 && (
-        <p className="mt-3 flex flex-wrap items-center gap-2">
-          {t.form.handed}
-          {offered.map(({ code }) => (
-            <button
-              key={code}
-              type="button"
-              onClick={() => {
-                setInput(code)
-                void open(code)
-              }}
-              className="min-h-11 bg-card px-3 font-code font-bold"
-            >
-              {t.form.use(code)}
-            </button>
-          ))}
-        </p>
-      )}
-      {opened && trip && (
+      <Alert error={error} />
+      {opened && elsewhere && <p className="font-semibold text-gone">{t.form.otherClinic}</p>}
+      {opened && !elsewhere && (
         <div className="mt-5 max-w-sm">
-          <Slip slip={{ trip }} />
-          {trip.state === ready ? (
-            <div className="mt-4">{children(opened.code, trip)}</div>
+          <Slip clinic={clinic?.name ?? ''} trip={opened.trip} />
+          {opened.trip.state === ready ? (
+            <div className="mt-4">{children(opened.code, opened.trip, () => void open(opened.code))}</div>
           ) : (
-            <p className="mt-3 font-semibold">{t.form.not[trip.state]}</p>
+            <p className="mt-3 font-semibold">{t.form.not[opened.trip.state]}</p>
           )}
         </div>
       )}

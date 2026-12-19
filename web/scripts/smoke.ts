@@ -1,10 +1,11 @@
 /** Plays the whole story on the real test network: `npm run smoke`. */
 import assert from 'node:assert/strict'
-import { createDemoAccounts } from '../src/lib/accounts'
+import { createFunded } from '../src/lib/accounts'
 import { newCode } from '../src/lib/code'
 import { contractErrorCode } from '../src/lib/errors'
-import { replay } from '../src/lib/replay'
-import { codeHash, type Done, eventReader, explorerUrl, fromStroops, getCode, getFunds, getRecord, getStock, latestLedger, trip } from '../src/lib/trip'
+import { expected, history } from '../src/lib/history'
+import { place } from '../src/lib/registry'
+import { type Done, eventReader, explorerUrl, fromStroops, getCode, getProgram, trip } from '../src/lib/trip'
 import { DEFAULT_OFFERED } from '../src/lib/vaccines'
 
 const step = async <T>(label: string, run: Promise<Done<T>>): Promise<T> => {
@@ -15,52 +16,53 @@ const step = async <T>(label: string, run: Promise<Done<T>>): Promise<T> => {
 const refused = async (code: number, run: Promise<unknown>) =>
   assert.equal(contractErrorCode(await run.then(() => new Error('accepted'), (e) => e)), code)
 
-const [accounts, ledger] = await Promise.all([createDemoAccounts(), latestLedger()])
-const center = accounts.center.publicKey()
-const agentKey = accounts.agent.publicKey()
-const [funder, clinic, agent, parent] = await Promise.all([
-  trip(accounts.funder), trip(accounts.center), trip(accounts.agent), trip(accounts.parent),
-])
+const keys = await Promise.all(Array.from({ length: 5 }, createFunded))
+const [donorId, managerId, clerkId, agentId] = keys.map((k) => k.publicKey())
+const [donor, manager, clerk, agent, parent] = await Promise.all(keys.map(trip))
 
-const program = await step('Program opened: 10 test XLM per wasted trip', funder.createProgram(10, 5))
-await step('Clinic approved', funder.addCenter(program, center, 'Demo clinic'))
-await step('Mobile money agent approved', funder.addAgent(program, agentKey))
-await step('Fund filled with 100 test XLM', funder.fund(program, 100))
-await step('Clinic lists the vaccines of its area', clinic.setOffered(program, DEFAULT_OFFERED))
-assert.equal((await getStock(program, center, 'malaria')).state, 'NotOffered')
-assert.equal((await getStock(program, center, 'bcg')).state, 'Unconfirmed')
-const [a, b, c] = [newCode(), newCode(), newCode()]
+const program = await step('A donor opens a program: 1 dollar per wasted trip', donor.createProgram('Smoke test', 1, 5))
+const where = async (id: string) => place(await getProgram(program), id)
+await step('The fund receives 10 dollars', donor.fund(program, 10))
+
+const center = await step('A manager registers a clinic', manager.registerCenter(program, 'Trial clinic', 'Trial town'))
+assert.equal((await where(managerId)).status, 'waiting')
+await refused(2, manager.setOffered(program, DEFAULT_OFFERED))
+await refused(2, clerk.joinCenter(program, center, 'Clerk'))
+await step('The donor approves the clinic', donor.setCenter(program, center, true))
+await step('The manager lists the vaccines of the area', manager.setOffered(program, DEFAULT_OFFERED))
+await step('A clerk asks to join', clerk.joinCenter(program, center, 'Clerk'))
+await refused(2, donor.setMember(program, clerkId, true))
+await step('The manager approves the clerk', manager.setMember(program, clerkId, true))
+await step('An agent asks to join', agent.registerAgent(program, 'Trial agent'))
+await refused(2, manager.setMember(program, agentId, true))
+await step('The donor approves the agent', donor.setMember(program, agentId, true))
+await refused(13, agent.joinCenter(program, center, 'Clerk'))
+for (const id of [donorId, managerId, clerkId, agentId]) assert.equal((await where(id)).status, 'active')
+
+const [a, b] = [newCode(), newCode()]
 await refused(4, parent.takeCode(program, center, ['bcg'], 1, a))
-
-await step('Clinic announces the day in one transaction', clinic.announce(program, DEFAULT_OFFERED.filter((v) => v !== 'mr'), ['mr']))
+await step('The clerk announces the day', clerk.announce(program, DEFAULT_OFFERED.filter((v) => v !== 'mr'), ['mr']))
 await refused(12, parent.takeCode(program, center, ['bcg'], 6, a))
 await step('Family A takes one slip for 3 children', parent.takeCode(program, center, ['bcg', 'opv'], 3, a))
-await step('Family B takes one slip', parent.takeCode(program, center, ['bcg', 'opv'], 1, b))
-assert.deepEqual(await getFunds(program), { balance: 100, reserved: 20 })
+await step('Family B takes one slip', parent.takeCode(program, center, ['bcg'], 1, b))
+const read = eventReader(program)
+assert.deepEqual(expected(await read(), center, Date.now()), { trips: 2, children: 4 })
 
-await step('Donor suspends the clinic', funder.setCenterActive(program, center, false))
-await refused(2, parent.takeCode(program, center, ['bcg'], 1, c))
-await step('A: everyone vaccinated, nothing to pay', clinic.markVaccinated(program, a))
-await step('B: BCG is missing, refund opens', clinic.markWastedTrip(program, b, ['bcg']))
-assert.equal((await getStock(program, center, 'bcg')).state, 'Absent')
-assert.equal((await getCode(program, b)).state, 'Claimable')
-await step('Donor suspends the agent', funder.setAgentActive(program, agentKey, false))
-await refused(2, agent.redeem(program, b))
-await step('Donor approves the agent again', funder.setAgentActive(program, agentKey, true))
-assert.equal(fromStroops(await step('Mobile money agent refunds B, once', agent.redeem(program, b))), 10)
+await step('The donor suspends the clinic', donor.setCenter(program, center, false))
+await refused(2, parent.takeCode(program, center, ['bcg'], 1, newCode()))
+await step('A: everyone vaccinated, nothing to pay', clerk.markVaccinated(program, a))
+await step('B: BCG is missing, the refund opens', manager.markWastedTrip(program, b, ['bcg']))
+await refused(2, clerk.redeem(program, b))
+assert.equal(fromStroops(await step('The agent refunds B, once', agent.redeem(program, b))), 1)
 await refused(8, agent.redeem(program, b))
-await step('Donor approves the clinic again', funder.setCenterActive(program, center, true))
-await step('Donor changes the daily limit', funder.setDailyCap(program, 2))
-await refused(5, parent.takeCode(program, center, ['opv'], 1, c))
+assert.equal((await getCode(program, a)).state, 'Vaccinated')
+assert.equal((await getCode(program, b)).state, 'Paid')
 
-// The public history tells the same thing as the contract.
-const seen = replay(await eventReader(program, ledger)(), Date.now())
-assert.deepEqual(seen.funds, { balance: 90, reserved: 0 })
-assert.deepEqual(seen.funds, await getFunds(program))
-assert.deepEqual(seen.record, { ...(await getRecord(program, center)) })
-assert.deepEqual(seen.offered, DEFAULT_OFFERED)
-for (const v of DEFAULT_OFFERED) assert.deepEqual(seen.stock[v], await getStock(program, center, v), v)
-assert.deepEqual(seen.trips.map((t) => [t.hash, t.children, t.state]), [[await codeHash(a), 3, 'Vaccinated'], [await codeHash(b), 1, 'Paid']])
-assert.equal(seen.proofs.length, 16)
-assert.equal(seen.dailyCap, 2)
+const state = await getProgram(program)
+assert.deepEqual(state.funds, { balance: 9, reserved: 0, paid: 1 })
+assert.deepEqual([state.centers[0].kept, state.centers[0].broken, state.centers[0].access], [1, 1, 'Suspended'])
+assert.deepEqual([state.centers[0].stock.bcg.state, state.centers[0].stock.mr.state], ['Absent', 'Absent'])
+const lines = history(await read())
+assert.deepEqual(lines.at(-1)?.label, ['paid', 1])
+assert.equal(lines.find((l) => l.label[0] === 'announced')?.by, clerkId)
 console.log('\nOK: the whole story works on testnet.')
