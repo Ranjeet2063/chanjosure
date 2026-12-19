@@ -253,7 +253,7 @@ export const fr: Texts = {
     balance: 'Dans le fonds',
     reserved: 'Réservé aux bons en cours',
     paid: 'Trajets remboursés',
-    kept: 'Trajets où le vaccin était là',
+    kept: 'Trajets où le vaccin était là\u00a0:',
     keptOf: (kept, total) => `${kept} sur ${total}`,
     noTrip: 'Aucun trajet',
     missing: 'Vaccins qui manquent',

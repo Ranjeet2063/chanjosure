@@ -78,7 +78,10 @@ async function alone() {
   await donor.at(t.roles.Funder.name)
   await donor.press(t.funder.trialMake)
   const tab = async (name: string, who: string) => {
-    const [opened] = await Promise.all([context.waitForEvent('page'), page.getByRole('link', { name }).first().click()])
+    const link = page.getByRole('link', { name }).first()
+    // Creating the trial members takes about 30 seconds.
+    await link.waitFor()
+    const [opened] = await Promise.all([context.waitForEvent('page'), link.click()])
     return person(watch(opened), t, who)
   }
   const clerk = await tab(t.funder.trialOpen(t.roles.Clerk.name), 'trial clerk')

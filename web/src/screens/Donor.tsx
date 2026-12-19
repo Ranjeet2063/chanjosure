@@ -37,10 +37,13 @@ export default function Donor(props: SpaceProps) {
   const newClinics = centers.filter((c) => c.access === 'Pending')
   const newPeople = members.filter((m) => m.access === 'Pending' && m.role !== 'Clerk')
   const clinics = centers.filter((c) => c.access !== 'Pending')
+  // Decided once: the trial must not move, nor lose its state, while its members appear.
+  const [empty] = useState(!centers.length && !members.length)
   const agents = members.filter((m) => m.role === 'Agent' && m.access !== 'Pending')
 
   return (
     <div className="space-y-12">
+      {empty && <TrialMembers {...props} />}
       <Requests count={newClinics.length + newPeople.length}>
         {newClinics.map((c) => (
           <Request key={c.id} who={c.name} what={c.town} address={managerOf(c.id)?.address ?? ''} busy={busy} decide={(yes) => setCenter(c, yes)} />
@@ -71,7 +74,7 @@ export default function Donor(props: SpaceProps) {
                 <p>{c.town}</p>
                 <p className="mt-1">{managerOf(c.id) ? t.funder.team(team) : t.funder.noManager}</p>
                 <p>
-                  {t.funder.kept}: <b>{trips ? t.funder.keptOf(c.kept, trips) : t.funder.noTrip}</b>
+                  {t.funder.kept} <b>{trips ? t.funder.keptOf(c.kept, trips) : t.funder.noTrip}</b>
                 </p>
                 {c.broken > 1 && c.broken > c.kept && <p className="max-w-prose font-semibold text-gone">{t.funder.alert}</p>}
                 <p className="mt-2 font-bold">{absent.length ? t.funder.missing : t.funder.noneMissing}</p>
@@ -103,7 +106,7 @@ export default function Donor(props: SpaceProps) {
 
       <Fund state={state} busy={busy} send={send} />
       <Share program={state.id} />
-      <TrialMembers {...props} />
+      {!empty && <TrialMembers {...props} />}
 
       <section>
         <h2 className="text-2xl font-bold">{t.funder.limits}</h2>

@@ -256,7 +256,7 @@ export const en = {
     balance: 'In the fund',
     reserved: 'Held for slips in progress',
     paid: 'Trips paid back',
-    kept: 'Trips where the vaccine was there',
+    kept: 'Trips where the vaccine was there:',
     keptOf: (kept: number, total: number) => `${kept} of ${total}`,
     noTrip: 'No trip yet',
     missing: 'Vaccines missing now',

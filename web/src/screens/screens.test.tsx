@@ -122,6 +122,14 @@ describe('Donor', () => {
     press('Suspend Clinic A')
     await waitFor(() => expect(client.setCenter).toHaveBeenCalledWith(7, 1, false))
   })
+  it('starts a new donor with the trial, which steps aside once the program lives', () => {
+    const first = () => screen.getAllByRole('heading', { level: 2 })[0].textContent
+    enter(donor, program({ centers: [], members: [] }))
+    expect(first()).toBe('Try every role alone')
+    cleanup()
+    enter(donor)
+    expect(first()).toBe('Requests waiting')
+  })
   it('adds a clinic', async () => {
     enter(donor)
     type('Name of the clinic', ' Clinic C ')
