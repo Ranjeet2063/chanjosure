@@ -1,12 +1,8 @@
-import type { Stock } from '../lib/trip'
+import { stockText } from '../lib/stock'
+import type { StockInfo } from '../lib/trip'
 
-const LOOK: Record<Stock, [text: string, style: string]> = {
-  Available: ['Available', 'text-there'],
-  Absent: ['Absent', 'text-gone'],
-  Unconfirmed: ['Not confirmed today', 'text-slate'],
-}
+const COLOR = { Available: 'text-there', Absent: 'text-gone', Unconfirmed: 'text-slate' }
 
-export default function StockTag({ stock = 'Unconfirmed' }: { stock?: Stock }) {
-  const [text, style] = LOOK[stock]
-  return <span className={`font-bold ${style}`}>{text}</span>
+export default function StockTag({ stock }: { stock?: StockInfo }) {
+  return <span className={`font-bold ${COLOR[stock?.state ?? 'Unconfirmed']}`}>{stockText(stock)}</span>
 }

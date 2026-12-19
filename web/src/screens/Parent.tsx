@@ -6,7 +6,7 @@ export default function Parent({ data, actions, busy }: ScreenProps) {
     <section>
       <h2 className="text-2xl font-bold">Is the vaccine there today?</h2>
       <p className="mt-1 max-w-prose text-slate">
-        {CLINIC_NAME}. Take a code before you leave. If the vaccine is missing when you arrive, your transport is paid back.
+        {CLINIC_NAME}. If you pay for transport, take a code before you leave. If the vaccine is missing when you arrive, your fare is paid back.
       </p>
       <ul className="mt-5 divide-y divide-ice border-y border-ice">
         {VACCINES.map(({ id, name }) => (
@@ -15,7 +15,7 @@ export default function Parent({ data, actions, busy }: ScreenProps) {
               <span className="block text-lg font-bold">{name}</span>
               <StockTag stock={data.stock[id]} />
             </span>
-            {data.stock[id] === 'Available' && (
+            {data.stock[id]?.state === 'Available' && (
               <button type="button" className="btn btn-main" disabled={busy} aria-label={`Get a code for ${name}`} onClick={() => actions.take(id)}>
                 Get a code
               </button>
@@ -23,7 +23,7 @@ export default function Parent({ data, actions, busy }: ScreenProps) {
           </li>
         ))}
       </ul>
-      <p className="mt-4 max-w-prose text-slate">No phone? A community health worker can check and write the code for you.</p>
+      <p className="mt-4 max-w-prose text-slate">Walking to the clinic? Just check the list, you do not need a code. No phone? A community health worker can check and write the code for you.</p>
     </section>
   )
 }

@@ -13,13 +13,13 @@ const actions = (): Actions => ({
   announce: vi.fn(), take: vi.fn(), markVaccinated: vi.fn(), markNoVaccine: vi.fn(), pay: vi.fn(),
 })
 const data = (over: Partial<DemoData> = {}): DemoData => ({
-  stock: { measles: 'Available', polio: 'Absent' },
+  stock: { bcg: { state: 'Available', since: Date.now() }, polio: { state: 'Absent', since: Date.now() - 21 * 86_400_000 } },
   funds: { balance: 90, reserved: 10 },
   record: { kept: 1, broken: 2 },
   slips: [],
   ...over,
 })
-const slip = (state: Slip['state']): Slip => ({ code: '7K3QX-9MZ4T', vaccine: 'measles', state, deadline: Date.now() + 1e6 })
+const slip = (state: Slip['state']): Slip => ({ code: '7K3QX-9MZ4T', vaccine: 'bcg', state, deadline: Date.now() + 1e6 })
 const button = (name: RegExp) => screen.queryByRole('button', { name }) as HTMLButtonElement | null
 
 describe('Parent', () => {
@@ -27,14 +27,22 @@ describe('Parent', () => {
     const a = actions()
     render(<Parent data={data()} actions={a} busy={false} />)
     expect(button(/code for Polio/)).toBeNull()
-    expect(button(/code for BCG/)).toBeNull()
+    expect(button(/code for Measles/)).toBeNull()
     expect(screen.getAllByText('Not confirmed today')).toHaveLength(2)
-    fireEvent.click(button(/code for Measles/)!)
-    expect(a.take).toHaveBeenCalledWith('measles')
+    fireEvent.click(button(/code for BCG/)!)
+    expect(a.take).toHaveBeenCalledWith('bcg')
+  })
+  it('shows how long a vaccine has been missing', () => {
+    render(<Parent data={data()} actions={actions()} busy={false} />)
+    expect(screen.getByText('Missing for 21 days')).toBeTruthy()
+  })
+  it('tells people who walk that they need no code', () => {
+    const { container } = render(<Parent data={data()} actions={actions()} busy={false} />)
+    expect(container.textContent).toMatch(/Walking/)
   })
   it('cannot send twice while a transaction is on its way', () => {
     render(<Parent data={data()} actions={actions()} busy />)
-    expect(button(/code for Measles/)!.disabled).toBe(true)
+    expect(button(/code for BCG/)!.disabled).toBe(true)
   })
 })
 
@@ -43,9 +51,9 @@ describe('Health', () => {
     const a = actions()
     render(<Health data={data()} actions={a} busy={false} />)
     fireEvent.click(button(/Polio is available/)!)
-    fireEvent.click(button(/Measles is absent/)!)
+    fireEvent.click(button(/BCG is absent/)!)
     expect(a.announce).toHaveBeenNthCalledWith(1, 'polio', true)
-    expect(a.announce).toHaveBeenNthCalledWith(2, 'measles', false)
+    expect(a.announce).toHaveBeenNthCalledWith(2, 'bcg', false)
   })
   it('settles a code typed by hand', () => {
     const a = actions()
@@ -93,5 +101,6 @@ it('Funder sees money, stockouts and kept promises, without a score', () => {
   expect(container.textContent).toContain('10 XLM')
   expect(container.textContent).toContain('1 of 3')
   expect(container.textContent).toContain('Polio')
+  expect(container.textContent).toContain('Missing for 21 days')
   expect(container.textContent).not.toMatch(/%|rank/i)
 })

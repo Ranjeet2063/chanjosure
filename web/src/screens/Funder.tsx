@@ -1,7 +1,8 @@
+import StockTag from '../ui/StockTag'
 import { CLINIC_NAME, type ScreenProps, VACCINES } from '../lib/demo'
 
 export default function Funder({ data: { funds, record, stock, slips } }: ScreenProps) {
-  const absent = VACCINES.filter((v) => stock[v.id] === 'Absent')
+  const absent = VACCINES.filter((v) => stock[v.id]?.state === 'Absent')
   const trips = record.kept + record.broken
   const rows: [string, string][] = [
     ['In the fund', `${funds.balance} XLM`],
@@ -26,6 +27,8 @@ export default function Funder({ data: { funds, record, stock, slips } }: Screen
           {absent.map((v) => (
             <li key={v.id} className="border-l-8 border-gone bg-ice px-4 py-3">
               <span className="font-bold">{v.name}</span> at {CLINIC_NAME}
+              <br />
+              <StockTag stock={stock[v.id]} />
             </li>
           ))}
         </ul>

@@ -4,10 +4,10 @@ import StockTag from '../ui/StockTag'
 
 export default function Health({ data, actions, busy }: ScreenProps) {
   const waiting = data.slips.filter((s) => s.state === 'Reserved')
-  const morning = (
-    <section key="morning">
-      <h2 className="text-2xl font-bold">This morning’s vaccines</h2>
-      <p className="mt-1 max-w-prose text-slate">One tap per vaccine. Each announcement lasts 24 hours.</p>
+  const today = (
+    <section key="today">
+      <h2 className="text-2xl font-bold">Today’s vaccines</h2>
+      <p className="mt-1 max-w-prose text-slate">Tap once on vaccination days. “Available” lasts 24 hours. “Absent” stays until the vaccine is back, so there is nothing to repeat.</p>
       <ul className="mt-5 divide-y divide-ice border-y border-ice">
         {VACCINES.map(({ id, name }) => (
           <li key={id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3">
@@ -44,10 +44,10 @@ export default function Health({ data, actions, busy }: ScreenProps) {
             </>
           )}
         </CodeForm>
-        <p className="mt-3 max-w-prose text-slate">“No vaccine” opens the refund and shows the vaccine as absent to everyone.</p>
+        <p className="mt-3 max-w-prose text-slate">“No vaccine” opens the refund and dates the stockout for everyone, so the delay in supply is visible.</p>
       </div>
     </section>
   )
-  // A person at the desk comes before the morning list.
-  return <div className="space-y-12">{waiting.length ? [arrival, morning] : [morning, arrival]}</div>
+  // A person at the desk comes before the daily list.
+  return <div className="space-y-12">{waiting.length ? [arrival, today] : [today, arrival]}</div>
 }

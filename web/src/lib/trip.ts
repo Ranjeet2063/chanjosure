@@ -5,6 +5,11 @@ import { CONTRACT_ID, PASSPHRASE, RPC_URL, TOKEN_ID } from './config'
 
 export type Stock = 'Available' | 'Absent' | 'Unconfirmed'
 export type CodeState = 'Reserved' | 'Vaccinated' | 'Claimable' | 'Paid' | 'Expired'
+export interface StockInfo {
+  state: Stock
+  /** Last announcement, or first day of the stockout. Milliseconds since 1970. */
+  since: number
+}
 export interface Done<T> {
   value: T
   txHash: string
@@ -74,8 +79,9 @@ async function read<T>(method: string, args: Record<string, unknown>): Promise<T
 
 type Tagged<T extends string> = { tag: T }
 
-export async function getStock(program: number, center: string, vaccine: string): Promise<Stock> {
-  return (await read<Tagged<Stock>>('stock', { program, center, vaccine })).tag
+export async function getStock(program: number, center: string, vaccine: string): Promise<StockInfo> {
+  const raw = await read<{ state: Tagged<Stock>; since: bigint }>('stock', { program, center, vaccine })
+  return { state: raw.state.tag, since: Number(raw.since) * 1000 }
 }
 
 /** Amounts in test XLM. */

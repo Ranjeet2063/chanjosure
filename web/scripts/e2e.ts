@@ -21,14 +21,14 @@ const began = Date.now()
 await page.goto(url)
 await press('Try the demo')
 await step(1)
-await press('Measles is available')
+await press('BCG is available')
 await step(2)
-await press('Get a code for Measles')
+await press('Get a code for BCG')
 await step(3)
 await press(/^Use /)
 await press(/^Vaccinated/)
 await step(4)
-await press('Get a code for Measles')
+await press('Get a code for BCG')
 await step(5)
 await press(/^Use /)
 await press(/^No vaccine/)
@@ -39,7 +39,7 @@ await step(7)
 
 const check = async () => {
   const text = await page.locator('main').innerText()
-  for (const expected of ['490 XLM', '1 of 2', 'Measles at Demo health centre', 'Refunded', 'Vaccinated']) {
+  for (const expected of ['490 XLM', '1 of 2', 'BCG at Demo health centre', 'Refunded', 'Vaccinated']) {
     assert.ok(text.includes(expected), `missing: ${expected}`)
   }
   assert.equal(await page.getByRole('link', { name: /Check it on Stellar/ }).count(), 10)

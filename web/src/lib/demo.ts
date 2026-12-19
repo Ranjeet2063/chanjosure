@@ -1,10 +1,10 @@
-import type { CodeState, Stock } from './trip'
+import type { CodeState, StockInfo } from './trip'
 
 export const VACCINES = [
-  { id: 'measles', name: 'Measles' },
+  { id: 'bcg', name: 'BCG' },
   { id: 'polio', name: 'Polio' },
   { id: 'penta', name: 'Penta (5 in 1)' },
-  { id: 'bcg', name: 'BCG' },
+  { id: 'measles', name: 'Measles' },
 ] as const
 export const vaccineName = (id: string): string => VACCINES.find((v) => v.id === id)?.name ?? id
 
@@ -25,7 +25,7 @@ export interface Proof {
   txHash?: string
 }
 export interface DemoData {
-  stock: Record<string, Stock>
+  stock: Record<string, StockInfo>
   funds: { balance: number; reserved: number }
   record: { kept: number; broken: number }
   slips: Slip[]

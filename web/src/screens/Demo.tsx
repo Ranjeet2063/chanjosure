@@ -11,18 +11,18 @@ import Health from './Health'
 import Parent from './Parent'
 
 const ROLES: [Role, string, ComponentType<ScreenProps>][] = [
-  ['center', 'Health worker', Health],
+  ['center', 'Clinic clerk', Health],
   ['parent', 'Caregiver', Parent],
-  ['agent', 'Pay point', Agent],
+  ['agent', 'Mobile money agent', Agent],
   ['funder', 'Donor', Funder],
 ]
 const GUIDE: Record<Step, [role: Role, text: string]> = {
-  announce: ['center', 'You are the health worker. Announce that the measles vaccine is available.'],
-  'take-first': ['parent', 'You are a caregiver. Measles is available: get a code before you leave.'],
+  announce: ['center', 'You are the clinic’s clerk on vaccination day. Announce that BCG is available.'],
+  'take-first': ['parent', 'You are a caregiver. BCG is available: get a code before you pay for transport.'],
   vaccinated: ['center', 'Back at the clinic. Use the slip, then mark the child as vaccinated.'],
-  'take-second': ['parent', 'The promise was kept, so nothing was paid. Now a second caregiver gets a measles code.'],
+  'take-second': ['parent', 'The promise was kept, so nothing was paid. Now a second caregiver gets a BCG code.'],
   'no-vaccine': ['center', 'She arrives, but the last dose is gone. Use her slip and choose “No vaccine”.'],
-  pay: ['agent', 'You run a nearby shop. Use her slip and pay her transport.'],
+  pay: ['agent', 'You are a mobile money agent near the clinic. Use her slip and pay her transport.'],
   done: ['funder', 'You are the donor. See what was paid and which vaccine is missing. Every step can be checked on Stellar.'],
 }
 const ORDER = Object.keys(GUIDE) as Step[]

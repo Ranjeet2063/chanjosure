@@ -9,7 +9,7 @@ import { type CodeInfo, type Done, getCode, getFunds, getRecord, getStock, trip,
 
 const DAILY_CAP = 20
 const FUND = 500
-const STORE = 'chanjosure-demo'
+const STORE = 'chanjosure-demo-2'
 
 interface Session {
   program: number
@@ -148,7 +148,7 @@ export function useDemo(): Demo {
       const program = await step('Refund program opened', () => funder.createProgram(REFUND, DAILY_CAP))
       const center = accounts.center.publicKey()
       await step('Health centre approved', () => funder.addCenter(program, center, CLINIC_NAME))
-      await step('Pay point approved', () => funder.addAgent(program, accounts.agent.publicKey()))
+      await step('Mobile money agent approved', () => funder.addAgent(program, accounts.agent.publicKey()))
       await step(`Fund filled with ${FUND} XLM`, () => funder.fund(program, FUND))
       await open({ program, accounts }, [])
     } catch (e) {
@@ -207,7 +207,7 @@ export function useDemo(): Demo {
         `${vaccineName(vaccine)} announced as ${available ? 'available' : 'absent'}`,
         (c, p) => c.confirm(p, vaccine, available),
         async (p) =>
-          (await getStock(p, session.current!.accounts.center.publicKey(), vaccine)) === (available ? 'Available' : 'Absent'),
+          (await getStock(p, session.current!.accounts.center.publicKey(), vaccine)).state === (available ? 'Available' : 'Absent'),
       ),
     take: (vaccine) => {
       const code = newCode()

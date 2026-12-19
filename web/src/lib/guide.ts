@@ -8,6 +8,6 @@ export function guideStep({ stock, slips }: Pick<DemoData, 'stock' | 'slips'>): 
   if (has('Claimable')) return 'pay'
   if (has('Paid')) return 'done'
   if (has('Reserved')) return has('Vaccinated') ? 'no-vaccine' : 'vaccinated'
-  if (stock.measles !== 'Available') return 'announce'
+  if (stock.bcg?.state !== 'Available') return 'announce'
   return has('Vaccinated') ? 'take-second' : 'take-first'
 }
