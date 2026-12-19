@@ -1,18 +1,20 @@
+import { useTexts } from '../i18n'
+import { type ScreenProps, VACCINES } from '../lib/demo'
 import StockTag from '../ui/StockTag'
-import { CLINIC_NAME, type ScreenProps, VACCINES } from '../lib/demo'
 
 export default function Funder({ data: { funds, record, stock, slips } }: ScreenProps) {
-  const absent = VACCINES.filter((v) => stock[v.id]?.state === 'Absent')
+  const t = useTexts()
+  const absent = VACCINES.filter((v) => stock[v]?.state === 'Absent')
   const trips = record.kept + record.broken
   const rows: [string, string][] = [
-    ['In the fund', `${funds.balance} XLM`],
-    ['Held for codes in progress', `${funds.reserved} XLM`],
-    ['Trips paid back', String(slips.filter((s) => s.state === 'Paid').length)],
-    ['Trips where the vaccine was there', trips ? `${record.kept} of ${trips}` : 'No trip yet'],
+    [t.funder.balance, `${funds.balance} XLM`],
+    [t.funder.reserved, `${funds.reserved} XLM`],
+    [t.funder.paid, String(slips.filter((s) => s.state === 'Paid').length)],
+    [t.funder.kept, trips ? t.funder.keptOf(record.kept, trips) : t.funder.noTrip],
   ]
   return (
     <section>
-      <h2 className="text-2xl font-bold">Where the money goes</h2>
+      <h2 className="text-2xl font-bold">{t.funder.title}</h2>
       <dl className="mt-5 divide-y divide-ice border-y border-ice">
         {rows.map(([name, value]) => (
           <div key={name} className="flex items-baseline justify-between gap-4 py-3">
@@ -21,19 +23,19 @@ export default function Funder({ data: { funds, record, stock, slips } }: Screen
           </div>
         ))}
       </dl>
-      <h2 className="mt-10 text-2xl font-bold">Vaccines missing now</h2>
+      <h2 className="mt-10 text-2xl font-bold">{t.funder.missing}</h2>
       {absent.length ? (
         <ul className="mt-3">
           {absent.map((v) => (
-            <li key={v.id} className="border-l-8 border-gone bg-ice px-4 py-3">
-              <span className="font-bold">{v.name}</span> at {CLINIC_NAME}
+            <li key={v} className="border-l-8 border-gone bg-ice px-4 py-3">
+              <span className="font-bold">{t.vaccines[v]}</span> {t.funder.missingAt(t.clinic)}
               <br />
-              <StockTag stock={stock[v.id]} />
+              <StockTag stock={stock[v]} />
             </li>
           ))}
         </ul>
       ) : (
-        <p className="mt-2 text-slate">No stockout reported.</p>
+        <p className="mt-2 text-slate">{t.funder.noneMissing}</p>
       )}
     </section>
   )

@@ -1,15 +1,11 @@
+import type { Label } from '../i18n'
 import type { CodeState, StockInfo } from './trip'
 
-export const VACCINES = [
-  { id: 'bcg', name: 'BCG' },
-  { id: 'polio', name: 'Polio' },
-  { id: 'penta', name: 'Penta (5 in 1)' },
-  { id: 'measles', name: 'Measles' },
-] as const
-export const vaccineName = (id: string): string => VACCINES.find((v) => v.id === id)?.name ?? id
+export const VACCINES = ['bcg', 'polio', 'penta', 'measles']
 
 /** Fixed refund for one wasted trip, in test XLM. */
 export const REFUND = 10
+/** As written in the contract. Screens show `t.clinic`. */
 export const CLINIC_NAME = 'Demo health centre'
 
 /** A guarantee slip, as the caregiver would write it on paper. */
@@ -21,7 +17,7 @@ export interface Slip {
   deadline: number
 }
 export interface Proof {
-  label: string
+  label: Label
   txHash?: string
 }
 export interface DemoData {

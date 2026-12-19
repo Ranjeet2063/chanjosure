@@ -1,4 +1,5 @@
 import { type ReactNode, useId, useState } from 'react'
+import { useTexts } from '../i18n'
 import { formatCode } from '../lib/code'
 import type { Slip } from '../lib/demo'
 import { errorMessage } from '../lib/errors'
@@ -11,25 +12,26 @@ interface Props {
 
 /** Where a worker types the code read on a paper slip. */
 export default function CodeForm({ offered, children }: Props) {
+  const t = useTexts()
   const id = useId()
   const [input, setInput] = useState('')
-  const [error, setError] = useState('')
+  const [error, setError] = useState<unknown>()
 
   const withCode = (run: (code: string) => void) => () => {
     try {
       const code = formatCode(input)
-      setError('')
+      setError(undefined)
       setInput('')
       run(code)
     } catch (e) {
-      setError(errorMessage(e))
+      setError(e)
     }
   }
 
   return (
     <div>
       <label htmlFor={id} className="font-bold">
-        Code on the slip
+        {t.form.label}
       </label>
       <input
         id={id}
@@ -41,17 +43,17 @@ export default function CodeForm({ offered, children }: Props) {
         aria-invalid={Boolean(error)}
         className="mt-1 block h-14 w-full max-w-sm rounded-md border-2 border-slate px-3 font-code text-2xl uppercase"
       />
-      {error && (
+      {Boolean(error) && (
         <p role="alert" className="mt-2 font-semibold text-gone">
-          {error}
+          {errorMessage(error, t)}
         </p>
       )}
       {offered.length > 0 && (
         <p className="mt-3 flex flex-wrap items-center gap-2">
-          A caregiver hands you a slip:
+          {t.form.handed}
           {offered.map((s) => (
             <button key={s.code} type="button" onClick={() => setInput(s.code)} className="min-h-11 bg-card px-3 font-code font-bold">
-              Use {s.code}
+              {t.form.use(s.code)}
             </button>
           ))}
         </p>

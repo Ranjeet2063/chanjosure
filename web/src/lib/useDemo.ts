@@ -1,15 +1,16 @@
 import { Keypair } from '@stellar/stellar-sdk'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { Label } from '../i18n'
 import { type Accounts, createDemoAccounts, type Role } from './accounts'
 import { attempt } from './attempt'
 import { newCode } from './code'
-import { type Actions, CLINIC_NAME, type DemoData, type Proof, REFUND, type Slip, VACCINES, vaccineName } from './demo'
-import { contractErrorCode, errorMessage } from './errors'
+import { type Actions, CLINIC_NAME, type DemoData, type Proof, REFUND, type Slip, VACCINES } from './demo'
+import { contractErrorCode } from './errors'
 import { type CodeInfo, type Done, getCode, getFunds, getRecord, getStock, trip, type TripClient } from './trip'
 
 const DAILY_CAP = 20
 const FUND = 500
-const STORE = 'chanjosure-demo-2'
+const STORE = 'chanjosure-demo-3'
 
 interface Session {
   program: number
@@ -54,13 +55,13 @@ async function findCode(program: number, code: string): Promise<CodeInfo | undef
 
 async function readChain(program: number, center: string, slips: Slip[]): Promise<DemoData> {
   const [stocks, funds, record, infos] = await Promise.all([
-    Promise.all(VACCINES.map((v) => getStock(program, center, v.id))),
+    Promise.all(VACCINES.map((v) => getStock(program, center, v))),
     getFunds(program),
     getRecord(program, center),
     Promise.all(slips.map((s) => getCode(program, s.code))),
   ])
   return {
-    stock: Object.fromEntries(VACCINES.map((v, i) => [v.id, stocks[i]])),
+    stock: Object.fromEntries(VACCINES.map((v, i) => [v, stocks[i]])),
     funds,
     record,
     slips: slips.map((s, i) => ({ ...s, state: infos[i].state, deadline: infos[i].deadline.getTime() })),
@@ -69,10 +70,11 @@ async function readChain(program: number, center: string, slips: Slip[]): Promis
 
 export interface Demo {
   phase: 'home' | 'starting' | 'ready'
-  /** What is being sent right now, in plain words. */
-  busy?: string
+  /** What is being sent right now. */
+  busy?: Label
   checking: boolean
-  error?: string
+  /** What went wrong, as thrown: the screen puts it into words. */
+  error?: unknown
   data?: DemoData
   proofs: Proof[]
   actions: Actions
@@ -82,9 +84,9 @@ export interface Demo {
 
 export function useDemo(): Demo {
   const [phase, setPhase] = useState<Demo['phase']>('home')
-  const [busy, setBusy] = useState<string>()
+  const [busy, setBusy] = useState<Label>()
   const [checking, setChecking] = useState(false)
-  const [error, setError] = useState<string>()
+  const [error, setError] = useState<unknown>()
   const [data, setData] = useState<DemoData>()
   const [proofs, setProofs] = useState<Proof[]>([])
   const session = useRef<Session>(undefined)
@@ -109,7 +111,7 @@ export function useDemo(): Demo {
     const saved = load()
     if (!saved) return
     setPhase('starting')
-    setBusy('Opening your demo again')
+    setBusy(['reopening'])
     setProofs(saved.proofs)
     const accounts = mapRoles(saved.keys, (key) => Keypair.fromSecret(key))
     open({ program: saved.program, accounts }, saved.slips)
@@ -118,7 +120,7 @@ export function useDemo(): Demo {
         if (contractErrorCode(e) !== undefined) save(null)
         setProofs([])
         setPhase('home')
-        setError(errorMessage(e))
+        setError(e)
       })
       .finally(() => setBusy(undefined))
   }, [open])
@@ -135,25 +137,25 @@ export function useDemo(): Demo {
     setError(undefined)
     setProofs([])
     setPhase('starting')
-    const step = async <T,>(label: string, run: () => Promise<Done<T>>): Promise<T> => {
+    const step = async <T,>(label: Label, run: () => Promise<Done<T>>): Promise<T> => {
       setBusy(label)
       const { value, txHash } = await run()
       setProofs((p) => [...p, { label, txHash }])
       return value
     }
     try {
-      setBusy('Creating four test accounts')
+      setBusy(['accounts'])
       const accounts = await createDemoAccounts()
       const funder = await trip(accounts.funder)
-      const program = await step('Refund program opened', () => funder.createProgram(REFUND, DAILY_CAP))
+      const program = await step(['program'], () => funder.createProgram(REFUND, DAILY_CAP))
       const center = accounts.center.publicKey()
-      await step('Health centre approved', () => funder.addCenter(program, center, CLINIC_NAME))
-      await step('Mobile money agent approved', () => funder.addAgent(program, accounts.agent.publicKey()))
-      await step(`Fund filled with ${FUND} XLM`, () => funder.fund(program, FUND))
+      await step(['clinic'], () => funder.addCenter(program, center, CLINIC_NAME))
+      await step(['agent'], () => funder.addAgent(program, accounts.agent.publicKey()))
+      await step(['filled', FUND], () => funder.fund(program, FUND))
       await open({ program, accounts }, [])
     } catch (e) {
       setPhase('home')
-      setError(errorMessage(e))
+      setError(e)
     } finally {
       setBusy(undefined)
       sending.current = false
@@ -162,7 +164,7 @@ export function useDemo(): Demo {
 
   const act = async (
     role: Role,
-    label: string,
+    label: Label,
     run: (client: TripClient, program: number) => Promise<Done<unknown>>,
     landed: (program: number) => Promise<boolean>,
     slip?: { code: string },
@@ -187,7 +189,7 @@ export function useDemo(): Demo {
       }
       setData(await readChain(program, accounts.center.publicKey(), slips))
     } catch (e) {
-      setError(errorMessage(e))
+      setError(e)
     } finally {
       setBusy(undefined)
       setChecking(false)
@@ -204,7 +206,7 @@ export function useDemo(): Demo {
     announce: (vaccine, available) =>
       act(
         'center',
-        `${vaccineName(vaccine)} announced as ${available ? 'available' : 'absent'}`,
+        ['announced', vaccine, available],
         (c, p) => c.confirm(p, vaccine, available),
         async (p) =>
           (await getStock(p, session.current!.accounts.center.publicKey(), vaccine)).state === (available ? 'Available' : 'Absent'),
@@ -214,18 +216,18 @@ export function useDemo(): Demo {
       const center = session.current!.accounts.center.publicKey()
       return act(
         'parent',
-        `Code taken for ${vaccineName(vaccine)}`,
+        ['taken', vaccine],
         (c, p) => c.takeCode(p, center, vaccine, code),
         async (p) => (await findCode(p, code)) !== undefined,
         { code },
       )
     },
     markVaccinated: (code) =>
-      act('center', `${code}: child vaccinated`, (c, p) => c.markVaccinated(p, code), stateIs(code, 'Vaccinated'), { code }),
+      act('center', ['vaccinated', code], (c, p) => c.markVaccinated(p, code), stateIs(code, 'Vaccinated'), { code }),
     markNoVaccine: (code) =>
-      act('center', `${code}: no vaccine, refund open`, (c, p) => c.markWastedTrip(p, code), stateIs(code, 'Claimable', 'Paid'), { code }),
+      act('center', ['noVaccine', code], (c, p) => c.markWastedTrip(p, code), stateIs(code, 'Claimable', 'Paid'), { code }),
     pay: (code) =>
-      act('agent', `${code}: transport paid back`, (c, p) => c.redeem(p, code), stateIs(code, 'Paid'), { code }),
+      act('agent', ['paid', code], (c, p) => c.redeem(p, code), stateIs(code, 'Paid'), { code }),
   }
 
   const restart = () => {

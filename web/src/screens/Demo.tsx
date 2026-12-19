@@ -1,6 +1,8 @@
 import { type ComponentType, useEffect, useRef, useState } from 'react'
+import { say, useTexts } from '../i18n'
 import type { Role } from '../lib/accounts'
 import type { ScreenProps } from '../lib/demo'
+import { errorMessage } from '../lib/errors'
 import { guideStep, type Step } from '../lib/guide'
 import type { Demo as DemoState } from '../lib/useDemo'
 import Proofs from '../ui/Proofs'
@@ -10,27 +12,29 @@ import Funder from './Funder'
 import Health from './Health'
 import Parent from './Parent'
 
-const ROLES: [Role, string, ComponentType<ScreenProps>][] = [
-  ['center', 'Clinic clerk', Health],
-  ['parent', 'Caregiver', Parent],
-  ['agent', 'Mobile money agent', Agent],
-  ['funder', 'Donor', Funder],
+const SCREENS: [Role, ComponentType<ScreenProps>][] = [
+  ['center', Health],
+  ['parent', Parent],
+  ['agent', Agent],
+  ['funder', Funder],
 ]
-const GUIDE: Record<Step, [role: Role, text: string]> = {
-  announce: ['center', 'You are the clinic’s clerk on vaccination day. Announce that BCG is available.'],
-  'take-first': ['parent', 'You are a caregiver. BCG is available: get a code before you pay for transport.'],
-  vaccinated: ['center', 'Back at the clinic. Use the slip, then mark the child as vaccinated.'],
-  'take-second': ['parent', 'The promise was kept, so nothing was paid. Now a second caregiver gets a BCG code.'],
-  'no-vaccine': ['center', 'She arrives, but the last dose is gone. Use her slip and choose “No vaccine”.'],
-  pay: ['agent', 'You are a mobile money agent near the clinic. Use her slip and pay her transport.'],
-  done: ['funder', 'You are the donor. See what was paid and which vaccine is missing. Every step can be checked on Stellar.'],
-}
-const ORDER = Object.keys(GUIDE) as Step[]
+/** Who acts at each step of the story, in order. */
+const STEPS: [Step, Role][] = [
+  ['announce', 'center'],
+  ['take-first', 'parent'],
+  ['vaccinated', 'center'],
+  ['take-second', 'parent'],
+  ['no-vaccine', 'center'],
+  ['pay', 'agent'],
+  ['done', 'funder'],
+]
 
 export default function Demo({ demo }: { demo: DemoState }) {
+  const t = useTexts()
   const { data, actions, busy, checking, error, proofs, restart } = demo
   const step = guideStep(data!)
-  const [guideRole, text] = GUIDE[step]
+  const at = STEPS.findIndex(([id]) => id === step)
+  const guideRole = STEPS[at][1]
   const [role, setRole] = useState<Role>(guideRole)
   const guide = useRef<HTMLDivElement>(null)
   const first = useRef(true)
@@ -42,21 +46,19 @@ export default function Demo({ demo }: { demo: DemoState }) {
     first.current = false
   }, [step, guideRole])
 
-  const Screen = ROLES.find(([id]) => id === role)![2]
+  const Screen = SCREENS.find(([id]) => id === role)![1]
   return (
     <main>
       <div ref={guide} className="bg-box text-white">
         <div className="mx-auto max-w-6xl px-5 py-6" aria-live="polite">
-          <p>
-            Step {ORDER.indexOf(step) + 1} of {ORDER.length}
-          </p>
-          <p className="mt-1 max-w-3xl text-2xl leading-snug font-bold text-balance">{text}</p>
+          <p>{t.guide.step(at + 1, STEPS.length)}</p>
+          <p className="mt-1 max-w-3xl text-2xl leading-snug font-bold text-balance">{t.guide[step]}</p>
         </div>
       </div>
 
-      <nav aria-label="Who you are" className="bg-ice">
+      <nav aria-label={t.roles.label} className="bg-ice">
         <div className="mx-auto grid max-w-6xl grid-cols-2 sm:flex sm:px-5">
-          {ROLES.map(([id, name]) => (
+          {SCREENS.map(([id]) => (
             <button
               key={id}
               type="button"
@@ -64,7 +66,7 @@ export default function Demo({ demo }: { demo: DemoState }) {
               onClick={() => setRole(id)}
               className="min-h-12 border-b-4 border-transparent px-5 text-left font-bold text-slate hover:text-navy aria-pressed:border-box aria-pressed:bg-white aria-pressed:text-navy"
             >
-              {name}
+              {t.roles[id]}
             </button>
           ))}
         </div>
@@ -75,13 +77,13 @@ export default function Demo({ demo }: { demo: DemoState }) {
           <div role="status" className="empty:hidden">
             {busy && (
               <p className="mb-6 rounded-md bg-ice px-4 py-3 font-semibold">
-                {checking ? 'Checking the last transaction. Please do not close this page.' : `Sending to Stellar, about 6 seconds. ${busy}.`}
+                {checking ? t.demo.checking : t.demo.sending(say(busy, t))}
               </p>
             )}
           </div>
-          {error && (
+          {Boolean(error) && (
             <p role="alert" className="mb-6 rounded-md border-2 border-gone px-4 py-3 font-semibold text-gone">
-              {error}
+              {errorMessage(error, t)}
             </p>
           )}
           <Screen data={data!} actions={actions} busy={Boolean(busy)} />
@@ -90,7 +92,7 @@ export default function Demo({ demo }: { demo: DemoState }) {
         <aside className="space-y-10">
           {data!.slips.length > 0 && (
             <div>
-              <h2 className="text-xl font-bold">Slips on paper</h2>
+              <h2 className="text-xl font-bold">{t.demo.slips}</h2>
               <div className="mt-3 space-y-4">
                 {data!.slips.toReversed().map((s) => (
                   <Slip key={s.code} slip={s} />
@@ -99,11 +101,11 @@ export default function Demo({ demo }: { demo: DemoState }) {
             </div>
           )}
           <div>
-            <h2 className="text-xl font-bold">Recorded on Stellar</h2>
+            <h2 className="text-xl font-bold">{t.demo.proofs}</h2>
             <Proofs proofs={proofs} />
           </div>
           <button type="button" className="btn" disabled={Boolean(busy)} onClick={restart}>
-            Start a new demo
+            {t.demo.restart}
           </button>
         </aside>
       </div>
