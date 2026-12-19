@@ -14,7 +14,7 @@ export default function Slip({ slip }: { slip: Omit<SlipData, 'deadline'> }) {
           {t.clinic}
         </p>
         {stamp && (
-          <span key={stamp} className="stamp shrink-0">
+          <span key={slip.state} className="stamp shrink-0">
             {stamp}
           </span>
         )}

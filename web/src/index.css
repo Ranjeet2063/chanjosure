@@ -60,6 +60,8 @@ button:not(:disabled) {
 
   /* A paper slip: one torn edge where it left the card. */
   .slip {
+    /* The stamp lands from above: it must not widen the page. */
+    overflow: clip;
     position: relative;
     background: var(--color-card);
     padding: 1rem 1.25rem 1.5rem;

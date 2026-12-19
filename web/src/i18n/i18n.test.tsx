@@ -6,6 +6,7 @@ import { errorMessage } from '../lib/errors'
 import { stockText } from '../lib/stock'
 import Health from '../screens/Health'
 import Proofs from '../ui/Proofs'
+import Slip from '../ui/Slip'
 import { en, fr, LanguageProvider, LanguageSwitch, pickLanguage } from '.'
 
 beforeEach(() => localStorage.clear())
@@ -52,6 +53,19 @@ describe('LanguageSwitch', () => {
     expect(localStorage.getItem('chanjosure-language')).toBe('fr')
     expect(screen.getByRole('button', { name: 'Français' }).getAttribute('aria-pressed')).toBe('true')
   })
+})
+
+it('translates a stamp without stamping the slip again', () => {
+  const { container } = render(
+    <LanguageProvider initial="en">
+      <LanguageSwitch />
+      <Slip slip={{ code: '7K3QX-9MZ4T', vaccine: 'bcg', state: 'Paid' }} />
+    </LanguageProvider>,
+  )
+  const stamp = container.querySelector('.stamp')
+  fireEvent.click(screen.getByRole('button', { name: 'Français' }))
+  expect(container.querySelector('.stamp')).toBe(stamp)
+  expect(stamp?.textContent).toBe('Remboursé')
 })
 
 it('explains errors and stockouts in French', () => {
