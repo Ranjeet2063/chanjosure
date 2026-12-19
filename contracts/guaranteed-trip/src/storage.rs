@@ -2,8 +2,8 @@ use soroban_sdk::{contracttype, Address, BytesN, Env, IntoVal, Symbol, TryFromVa
 
 use crate::types::{Announcement, Code, Error, Funds, Program};
 
-/// 30 days, at about one ledger every 5 seconds.
-const KEEP_LEDGERS: u32 = 30 * 17_280;
+/// 120 days, at about one ledger every 5 seconds: longer than most stockouts.
+const KEEP_LEDGERS: u32 = 120 * 17_280;
 const RENEW_BELOW: u32 = KEEP_LEDGERS - 17_280;
 
 #[contracttype]
@@ -21,7 +21,7 @@ pub enum Key {
     Record(u32, Address),
 }
 
-/// Writes an entry and keeps it, and the contract itself, for 30 more days.
+/// Writes an entry and keeps it, and the contract itself, for 120 more days.
 pub fn put<V: IntoVal<Env, Val>>(env: &Env, key: &Key, value: &V) {
     let store = env.storage().persistent();
     store.set(key, value);

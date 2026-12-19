@@ -37,6 +37,15 @@ pub struct Program {
     pub daily_cap: u32,
 }
 
+#[contracttype]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct StockView {
+    pub state: Stock,
+    /// Last announcement, or the first day of the stockout when absent.
+    /// 0 if never announced.
+    pub since: u64,
+}
+
 /// Last announcement made by a clinic for a vaccine.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]

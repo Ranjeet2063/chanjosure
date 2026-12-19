@@ -9,7 +9,7 @@ use soroban_sdk::{
 };
 use storage::Key;
 
-/// An announcement, like a code, is good for 24 hours.
+/// "Available", like a code, is good for 24 hours.
 const DAY: u64 = 86_400;
 /// Time a caregiver has to collect a refund.
 const CLAIM_WINDOW: u64 = 7 * DAY;
@@ -59,7 +59,7 @@ impl GuaranteedTrip {
         Ok(())
     }
 
-    /// The clinic's morning announcement for one vaccine.
+    /// The clinic's announcement for one vaccine.
     pub fn confirm(
         env: Env,
         program: u32,
@@ -72,16 +72,24 @@ impl GuaranteedTrip {
         Ok(())
     }
 
-    pub fn stock(env: Env, program: u32, center: Address, vaccine: Symbol) -> Stock {
+    /// "Available" is good for 24 hours. "Absent" lasts until the vaccine is
+    /// back, so a clinic has nothing to repeat during a long stockout.
+    pub fn stock(env: Env, program: u32, center: Address, vaccine: Symbol) -> StockView {
         match storage::announcement(&env, program, &center, &vaccine) {
-            Some(a) if env.ledger().timestamp() < a.at + DAY => {
-                if a.available {
+            Some(a) => StockView {
+                state: if !a.available {
+                    Stock::Absent
+                } else if env.ledger().timestamp() < a.at + DAY {
                     Stock::Available
                 } else {
-                    Stock::Absent
-                }
-            }
-            _ => Stock::Unconfirmed,
+                    Stock::Unconfirmed
+                },
+                since: a.at,
+            },
+            None => StockView {
+                state: Stock::Unconfirmed,
+                since: 0,
+            },
         }
     }
 
@@ -114,7 +122,8 @@ impl GuaranteedTrip {
         if storage::code(&env, program, &code_hash).is_ok() {
             return Err(Error::CodeTaken);
         }
-        if Self::stock(env.clone(), program, center.clone(), vaccine.clone()) != Stock::Available {
+        let stock = Self::stock(env.clone(), program, center.clone(), vaccine.clone());
+        if stock.state != Stock::Available {
             return Err(Error::NotAvailable);
         }
         let now = env.ledger().timestamp();
@@ -278,8 +287,12 @@ fn release(env: &Env, program: u32, amount: i128) {
 }
 
 fn announce(env: &Env, program: u32, center: Address, vaccine: Symbol, available: bool) {
-    let at = env.ledger().timestamp();
     let key = Key::Announcement(program, center.clone(), vaccine.clone());
+    let at = match storage::announcement(env, program, &center, &vaccine) {
+        // A stockout is dated from its first day.
+        Some(last) if !last.available && !available => last.at,
+        _ => env.ledger().timestamp(),
+    };
     storage::put(env, &key, &Announcement { available, at });
     events::StockChanged {
         program,

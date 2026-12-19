@@ -51,6 +51,9 @@ impl Setup {
             .confirm(&self.program, &self.center, &MEASLES, &available);
     }
     fn stock(&self) -> Stock {
+        self.view().state
+    }
+    fn view(&self) -> StockView {
         self.client.stock(&self.program, &self.center, &MEASLES)
     }
     fn fund(&self, amount: i128) {
@@ -505,4 +508,52 @@ fn marking_and_paying_need_the_right_signature() {
     assert_eq!(t.s.env.auths()[0].0, t.s.center);
     t.redeem().unwrap();
     assert_eq!(t.s.env.auths()[0].0, t.s.agent);
+}
+
+#[test]
+fn absent_lasts_until_the_vaccine_is_back() {
+    let s = setup();
+    s.announce(false);
+    s.advance(48 * DAY_S);
+    assert_eq!(s.stock(), Stock::Absent);
+    s.announce(true);
+    assert_eq!(s.stock(), Stock::Available);
+}
+
+#[test]
+fn stockout_length_counts_from_its_first_day() {
+    let s = setup();
+    s.announce(false);
+    s.advance(21 * DAY_S);
+    s.announce(false);
+    assert_eq!(s.view().since, START);
+    s.announce(true);
+    s.advance(DAY_S);
+    s.announce(false);
+    assert_eq!(s.view().since, START + 22 * DAY_S);
+}
+
+#[test]
+fn second_wasted_trip_does_not_restart_the_stockout() {
+    let t = trip();
+    let code = t.s.hash(9);
+    t.s.client
+        .take_code(&t.s.program, &t.s.center, &MEASLES, &code);
+    t.wasted();
+    let since = t.s.view().since;
+    t.s.advance(3_600);
+    t.s.client
+        .mark_wasted_trip(&t.s.program, &t.s.center, &code);
+    assert_eq!(t.s.view().since, since);
+}
+
+#[test]
+fn never_announced_has_no_date() {
+    assert_eq!(
+        setup().view(),
+        StockView {
+            state: Stock::Unconfirmed,
+            since: 0
+        }
+    );
 }
