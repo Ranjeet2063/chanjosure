@@ -54,7 +54,7 @@ beforeEach(() => {
   localStorage.clear()
   sessionStorage.clear()
   location.hash = ''
-  vi.stubGlobal('scrollTo', vi.fn())
+  vi.stubGlobal('scrollTo', vi.fn(() => Promise.resolve()))
   vi.stubGlobal('matchMedia', () => ({ matches: true }))
   vi.mocked(chain.trip).mockResolvedValue(client as unknown as chain.TripClient)
   vi.mocked(chain.getProgram).mockResolvedValue(program())

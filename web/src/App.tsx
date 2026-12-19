@@ -74,7 +74,10 @@ export default function App() {
     addEventListener('hashchange', onHash)
     return () => removeEventListener('hashchange', onHash)
   }, [])
-  useEffect(() => scrollTo(0, 0), [view, signed])
+  useEffect(() => {
+    // Recent browsers return a promise here, which must not become the cleanup.
+    void scrollTo(0, 0)
+  }, [view, signed])
 
   const enter = (who: Account, key: Keypair) => setSigned({ key, program: who.program, account: who })
   const leave = () => {
