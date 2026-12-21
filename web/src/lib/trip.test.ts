@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { contractErrorCode } from './errors'
-import { explorerUrl, fromStroops, submit, toStroops, retry } from './trip'
+import { explorerUrl, fromStroops, submit, toStroops, patiently, retry } from './trip'
 
 const ok = <T,>(value: T) => ({ unwrap: () => value })
 const sent = (status: string) => ({
@@ -54,8 +54,8 @@ describe('retry', () => {
     const lost = vi.fn().mockResolvedValue(sent('NOT_FOUND'))
     await expect(retry(lost)).rejects.toThrow()
     expect(lost).toHaveBeenCalledTimes(1)
-    const refused = vi.fn().mockResolvedValue({ ...sent('SUCCESS'), simulation: { error: 'Error(Contract, #2)' } })
-    await expect(retry(refused)).rejects.toThrow('#2')
+    const refused = vi.fn().mockResolvedValue({ ...sent('SUCCESS'), simulation: { error: 'Error(Contract, #8)' } })
+    await expect(retry(refused)).rejects.toThrow('#8')
     expect(refused).toHaveBeenCalledTimes(1)
   })
   it('gives up after three failures', async () => {
@@ -63,4 +63,42 @@ describe('retry', () => {
     await expect(retry(build)).rejects.toThrow()
     expect(build).toHaveBeenCalledTimes(3)
   })
+})
+
+describe('retry after a stale read', () => {
+  const refusing = (code: number) => ({ simulation: { error: `HostError: Error(Contract, #${code})` }, signAndSend: vi.fn() })
+  const fine = { simulation: {}, signAndSend: async () => ({ result: { unwrap: () => 3 }, sendTransactionResponse: { hash: 'h' }, getTransactionResponse: { status: 'SUCCESS' } }) }
+  it('reads again when the network does not know yet what was just recorded', async () => {
+    const build = vi.fn().mockResolvedValueOnce(refusing(1)).mockResolvedValueOnce(refusing(2)).mockResolvedValueOnce(fine)
+    expect(await retry(build, 3, 0)).toEqual({ value: 3, txHash: 'h' })
+  })
+  it('still reports a real refusal, without ever sending it', async () => {
+    const tx = refusing(2)
+    const build = vi.fn().mockResolvedValue(tx)
+    await expect(retry(build, 3, 0)).rejects.toThrow('#2')
+    expect(build).toHaveBeenCalledTimes(3)
+    expect(tx.signAndSend).not.toHaveBeenCalled()
+  })
+  it('does not wait for refusals that no delay can change', async () => {
+    const build = vi.fn().mockResolvedValue(refusing(8))
+    await expect(retry(build, 3, 0)).rejects.toThrow('#8')
+    expect(build).toHaveBeenCalledTimes(1)
+  })
+})
+
+it('waits when the public testnet server is too busy to answer', async () => {
+  const ask = vi.fn().mockRejectedValueOnce({ code: -32004, message: 'retry later' }).mockResolvedValueOnce(5)
+  expect(await patiently(ask, 3, 0)).toBe(5)
+  const wrong = vi.fn().mockRejectedValue(new Error('Error(Contract, #1)'))
+  await expect(patiently(wrong, 3, 0)).rejects.toThrow('#1')
+  expect(wrong).toHaveBeenCalledTimes(1)
+})
+
+it('waits when the public testnet server is too busy to prepare a transaction', async () => {
+  const fine = { simulation: {}, signAndSend: async () => ({ result: { unwrap: () => 4 }, sendTransactionResponse: { hash: 'h' }, getTransactionResponse: { status: 'SUCCESS' } }) }
+  const build = vi.fn().mockRejectedValueOnce({ code: -32004, message: 'preflight queue full; retry later' }).mockResolvedValueOnce(fine)
+  expect(await retry(build, 3, 0)).toEqual({ value: 4, txHash: 'h' })
+  const down = vi.fn().mockRejectedValue({ code: -32004, message: 'preflight queue full; retry later' })
+  await expect(retry(down, 3, 0)).rejects.toMatchObject({ code: -32004 })
+  expect(down).toHaveBeenCalledTimes(3)
 })

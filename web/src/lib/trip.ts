@@ -1,6 +1,7 @@
 import { type Keypair, rpc, scValToNative, xdr } from '@stellar/stellar-sdk'
 import { Client, basicNodeSigner } from '@stellar/stellar-sdk/contract'
 import { hashCode, normalizeCode } from './code'
+import { contractErrorCode } from './errors'
 import { CONTRACT_ID, PASSPHRASE, RPC_URL, TOKEN_ID } from './config'
 import type { ChainEvent } from './history'
 import type { Access, MemberRole, ProgramState } from './registry'
@@ -61,29 +62,61 @@ export async function submit<T>(tx: Tx<T>): Promise<Done<T>> {
   return { value: sent.result.unwrap(), txHash }
 }
 
+/** The public testnet server turns requests away when it is overloaded. */
+const busy = (e: unknown): boolean => {
+  const { code, message } = (e ?? {}) as { code?: number; message?: string }
+  return code === -32004 || code === 429 || /retry later|too many requests|rate limit/i.test(String(message))
+}
+
+/** Asks again, a little later, while the public server says it is too busy. */
+export async function patiently<T>(ask: () => Promise<T>, tries = 3, pause = 2500): Promise<T> {
+  for (;;) {
+    try {
+      return await ask()
+    } catch (e) {
+      if (!busy(e) || --tries < 1) throw e
+      await new Promise((wait) => setTimeout(wait, pause))
+    }
+  }
+}
+
+/** Refusals that can come from reading the network a few seconds too early: not found, not approved yet. */
+const STALE = [1, 2]
+
 /**
  * A transaction prepared against a registry that someone else has just changed
  * can fail. The network's "failed" is final, so it is safe to prepare it again.
+ * Testnet can also answer with a state a few seconds old: a refusal found while
+ * preparing sends nothing, so it is safe to read again before giving up.
  */
-export async function retry<T>(build: () => Promise<Tx<T>>, tries = 3): Promise<Done<T>> {
-  let status: string | undefined
-  const watched = async (): Promise<Tx<T>> => {
-    const tx = await build()
-    return {
+export async function retry<T>(build: () => Promise<Tx<T>>, tries = 3, pause = 2500): Promise<Done<T>> {
+  for (;;) {
+    let status: string | undefined
+    let sent = false
+    let tx: Tx<T>
+    try {
+      tx = await build()
+    } catch (e) {
+      // Nothing was sent: the public server only asked to come back later.
+      if (!busy(e) || --tries < 1) throw e
+      await new Promise((wait) => setTimeout(wait, pause))
+      continue
+    }
+    const watched: Tx<T> = {
       simulation: tx.simulation,
       signAndSend: async () => {
-        const sent = await tx.signAndSend()
-        status = sent.getTransactionResponse?.status
-        return sent
+        sent = true
+        const done = await tx.signAndSend()
+        status = done.getTransactionResponse?.status
+        return done
       },
     }
-  }
-  for (;;) {
-    status = undefined
     try {
-      return await submit(await watched())
+      return await submit(watched)
     } catch (e) {
-      if (status !== 'FAILED' || --tries < 1) throw e
+      const stale = !sent && STALE.includes(contractErrorCode(e) ?? 0)
+      if ((status !== 'FAILED' && !stale) || --tries < 1) throw e
+      if (stale) await new Promise((wait) => setTimeout(wait, pause))
     }
   }
 }
@@ -104,7 +137,7 @@ async function read<T>(method: string, args: Record<string, unknown>): Promise<T
     reader = undefined
     throw e
   })
-  const tx = await contract[method](args)
+  const tx = await patiently(() => contract[method](args))
   checkSimulation(tx)
   return tx.result as T
 }
@@ -163,9 +196,9 @@ export function eventReader(program: number): () => Promise<ChainEvent[]> {
   const all = new Map<string, ChainEvent>()
   let cursor: string | undefined
   return async () => {
-    const startLedger = cursor ? 0 : Math.max(2, (await server.getLatestLedger()).sequence - LOOK_BACK)
+    const startLedger = cursor ? 0 : Math.max(2, (await patiently(() => server.getLatestLedger())).sequence - LOOK_BACK)
     for (let more = true; more; ) {
-      const page = await server.getEvents(cursor ? { filters, cursor, limit: LIMIT } : { filters, startLedger, limit: LIMIT })
+      const page = await patiently(() => server.getEvents(cursor ? { filters, cursor, limit: LIMIT } : { filters, startLedger, limit: LIMIT }))
       for (const e of page.events) {
         const value = scValToNative(e.value) as Record<string, unknown>
         if (value.code_hash) value.code_hash = hex(value.code_hash as Uint8Array)
