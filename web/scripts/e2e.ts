@@ -28,7 +28,12 @@ async function phone(locale: string): Promise<[BrowserContext, Page]> {
 function person(page: Page, t: Texts, who: string) {
   const press = (name: string | RegExp) => page.getByRole('button', { name }).first().click()
   const at = async (title: string) => {
-    await page.getByRole('heading', { level: 1, name: title, exact: true }).waitFor()
+    // An error on screen fails at once, with its words, instead of a silent timeout.
+    const alert = page.getByRole('alert')
+    await Promise.race([
+      page.getByRole('heading', { level: 1, name: title, exact: true }).waitFor(),
+      alert.waitFor().then(async () => assert.fail(`${who} sees: ${await alert.innerText()}`)),
+    ])
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0, `${who}: too wide`)
     console.log(`${who}: "${title}" after ${Math.round((Date.now() - began) / 1000)} s`)
   }
