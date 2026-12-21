@@ -54,13 +54,34 @@ describe('retry', () => {
     const lost = vi.fn().mockResolvedValue(sent('NOT_FOUND'))
     await expect(retry(lost)).rejects.toThrow()
     expect(lost).toHaveBeenCalledTimes(1)
-    const refused = vi.fn().mockResolvedValue({ ...sent('SUCCESS'), simulation: { error: 'Error(Contract, #2)' } })
-    await expect(retry(refused)).rejects.toThrow('#2')
+    const refused = vi.fn().mockResolvedValue({ ...sent('SUCCESS'), simulation: { error: 'Error(Contract, #8)' } })
+    await expect(retry(refused)).rejects.toThrow('#8')
     expect(refused).toHaveBeenCalledTimes(1)
   })
   it('gives up after three failures', async () => {
     const build = vi.fn().mockResolvedValue(sent('FAILED'))
     await expect(retry(build)).rejects.toThrow()
     expect(build).toHaveBeenCalledTimes(3)
+  })
+})
+
+describe('retry after a stale read', () => {
+  const refusing = (code: number) => ({ simulation: { error: `HostError: Error(Contract, #${code})` }, signAndSend: vi.fn() })
+  const fine = { simulation: {}, signAndSend: async () => ({ result: { unwrap: () => 3 }, sendTransactionResponse: { hash: 'h' }, getTransactionResponse: { status: 'SUCCESS' } }) }
+  it('reads again when the network does not know yet what was just recorded', async () => {
+    const build = vi.fn().mockResolvedValueOnce(refusing(1)).mockResolvedValueOnce(refusing(2)).mockResolvedValueOnce(fine)
+    expect(await retry(build, 3, 0)).toEqual({ value: 3, txHash: 'h' })
+  })
+  it('still reports a real refusal, without ever sending it', async () => {
+    const tx = refusing(2)
+    const build = vi.fn().mockResolvedValue(tx)
+    await expect(retry(build, 3, 0)).rejects.toThrow('#2')
+    expect(build).toHaveBeenCalledTimes(3)
+    expect(tx.signAndSend).not.toHaveBeenCalled()
+  })
+  it('does not wait for refusals that no delay can change', async () => {
+    const build = vi.fn().mockResolvedValue(refusing(8))
+    await expect(retry(build, 3, 0)).rejects.toThrow('#8')
+    expect(build).toHaveBeenCalledTimes(1)
   })
 })

@@ -1,6 +1,7 @@
 import { type Keypair, rpc, scValToNative, xdr } from '@stellar/stellar-sdk'
 import { Client, basicNodeSigner } from '@stellar/stellar-sdk/contract'
 import { hashCode, normalizeCode } from './code'
+import { contractErrorCode } from './errors'
 import { CONTRACT_ID, PASSPHRASE, RPC_URL, TOKEN_ID } from './config'
 import type { ChainEvent } from './history'
 import type { Access, MemberRole, ProgramState } from './registry'
@@ -61,29 +62,35 @@ export async function submit<T>(tx: Tx<T>): Promise<Done<T>> {
   return { value: sent.result.unwrap(), txHash }
 }
 
+/** Refusals that can come from reading the network a few seconds too early: not found, not approved yet. */
+const STALE = [1, 2]
+
 /**
  * A transaction prepared against a registry that someone else has just changed
  * can fail. The network's "failed" is final, so it is safe to prepare it again.
+ * Testnet can also answer with a state a few seconds old: a refusal found while
+ * preparing sends nothing, so it is safe to read again before giving up.
  */
-export async function retry<T>(build: () => Promise<Tx<T>>, tries = 3): Promise<Done<T>> {
-  let status: string | undefined
-  const watched = async (): Promise<Tx<T>> => {
+export async function retry<T>(build: () => Promise<Tx<T>>, tries = 3, pause = 2500): Promise<Done<T>> {
+  for (;;) {
+    let status: string | undefined
+    let sent = false
     const tx = await build()
-    return {
+    const watched: Tx<T> = {
       simulation: tx.simulation,
       signAndSend: async () => {
-        const sent = await tx.signAndSend()
-        status = sent.getTransactionResponse?.status
-        return sent
+        sent = true
+        const done = await tx.signAndSend()
+        status = done.getTransactionResponse?.status
+        return done
       },
     }
-  }
-  for (;;) {
-    status = undefined
     try {
-      return await submit(await watched())
+      return await submit(watched)
     } catch (e) {
-      if (status !== 'FAILED' || --tries < 1) throw e
+      const stale = !sent && STALE.includes(contractErrorCode(e) ?? 0)
+      if ((status !== 'FAILED' && !stale) || --tries < 1) throw e
+      if (stale) await new Promise((wait) => setTimeout(wait, pause))
     }
   }
 }
