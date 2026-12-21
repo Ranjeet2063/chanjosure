@@ -62,6 +62,24 @@ export async function submit<T>(tx: Tx<T>): Promise<Done<T>> {
   return { value: sent.result.unwrap(), txHash }
 }
 
+/** The public testnet server turns requests away when it is overloaded. */
+const busy = (e: unknown): boolean => {
+  const { code, message } = (e ?? {}) as { code?: number; message?: string }
+  return code === -32004 || code === 429 || /retry later|too many requests|rate limit/i.test(String(message))
+}
+
+/** Asks again, a little later, while the public server says it is too busy. */
+export async function patiently<T>(ask: () => Promise<T>, tries = 3, pause = 2500): Promise<T> {
+  for (;;) {
+    try {
+      return await ask()
+    } catch (e) {
+      if (!busy(e) || --tries < 1) throw e
+      await new Promise((wait) => setTimeout(wait, pause))
+    }
+  }
+}
+
 /** Refusals that can come from reading the network a few seconds too early: not found, not approved yet. */
 const STALE = [1, 2]
 
@@ -75,7 +93,15 @@ export async function retry<T>(build: () => Promise<Tx<T>>, tries = 3, pause = 2
   for (;;) {
     let status: string | undefined
     let sent = false
-    const tx = await build()
+    let tx: Tx<T>
+    try {
+      tx = await build()
+    } catch (e) {
+      // Nothing was sent: the public server only asked to come back later.
+      if (!busy(e) || --tries < 1) throw e
+      await new Promise((wait) => setTimeout(wait, pause))
+      continue
+    }
     const watched: Tx<T> = {
       simulation: tx.simulation,
       signAndSend: async () => {
@@ -111,7 +137,7 @@ async function read<T>(method: string, args: Record<string, unknown>): Promise<T
     reader = undefined
     throw e
   })
-  const tx = await contract[method](args)
+  const tx = await patiently(() => contract[method](args))
   checkSimulation(tx)
   return tx.result as T
 }
@@ -170,9 +196,9 @@ export function eventReader(program: number): () => Promise<ChainEvent[]> {
   const all = new Map<string, ChainEvent>()
   let cursor: string | undefined
   return async () => {
-    const startLedger = cursor ? 0 : Math.max(2, (await server.getLatestLedger()).sequence - LOOK_BACK)
+    const startLedger = cursor ? 0 : Math.max(2, (await patiently(() => server.getLatestLedger())).sequence - LOOK_BACK)
     for (let more = true; more; ) {
-      const page = await server.getEvents(cursor ? { filters, cursor, limit: LIMIT } : { filters, startLedger, limit: LIMIT })
+      const page = await patiently(() => server.getEvents(cursor ? { filters, cursor, limit: LIMIT } : { filters, startLedger, limit: LIMIT }))
       for (const e of page.events) {
         const value = scValToNative(e.value) as Record<string, unknown>
         if (value.code_hash) value.code_hash = hex(value.code_hash as Uint8Array)

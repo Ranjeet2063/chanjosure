@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { contractErrorCode } from './errors'
-import { explorerUrl, fromStroops, submit, toStroops, retry } from './trip'
+import { explorerUrl, fromStroops, submit, toStroops, patiently, retry } from './trip'
 
 const ok = <T,>(value: T) => ({ unwrap: () => value })
 const sent = (status: string) => ({
@@ -84,4 +84,21 @@ describe('retry after a stale read', () => {
     await expect(retry(build, 3, 0)).rejects.toThrow('#8')
     expect(build).toHaveBeenCalledTimes(1)
   })
+})
+
+it('waits when the public testnet server is too busy to answer', async () => {
+  const ask = vi.fn().mockRejectedValueOnce({ code: -32004, message: 'retry later' }).mockResolvedValueOnce(5)
+  expect(await patiently(ask, 3, 0)).toBe(5)
+  const wrong = vi.fn().mockRejectedValue(new Error('Error(Contract, #1)'))
+  await expect(patiently(wrong, 3, 0)).rejects.toThrow('#1')
+  expect(wrong).toHaveBeenCalledTimes(1)
+})
+
+it('waits when the public testnet server is too busy to prepare a transaction', async () => {
+  const fine = { simulation: {}, signAndSend: async () => ({ result: { unwrap: () => 4 }, sendTransactionResponse: { hash: 'h' }, getTransactionResponse: { status: 'SUCCESS' } }) }
+  const build = vi.fn().mockRejectedValueOnce({ code: -32004, message: 'preflight queue full; retry later' }).mockResolvedValueOnce(fine)
+  expect(await retry(build, 3, 0)).toEqual({ value: 4, txHash: 'h' })
+  const down = vi.fn().mockRejectedValue({ code: -32004, message: 'preflight queue full; retry later' })
+  await expect(retry(down, 3, 0)).rejects.toMatchObject({ code: -32004 })
+  expect(down).toHaveBeenCalledTimes(3)
 })
